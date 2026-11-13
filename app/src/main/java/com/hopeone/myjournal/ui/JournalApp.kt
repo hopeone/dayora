@@ -1,10 +1,12 @@
 package com.hopeone.myjournal.ui
 
 import android.app.Activity
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,6 +25,15 @@ internal fun JournalApp(
 ) {
     val ui by viewModel.entryUi.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val timelineScroll = rememberLazyListState()
+    val searchScroll = rememberLazyListState()
+    val preferences = remember(activity.applicationContext) {
+        activity.applicationContext.getSharedPreferences("journal_display", Context.MODE_PRIVATE)
+    }
+    // 화면 이동과 앱 재실행 후에도 마지막으로 선택한 달력 표시 상태를 사용한다.
+    var calendarExpanded by remember(preferences) {
+        mutableStateOf(preferences.getBoolean("calendar_expanded", true))
+    }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     if (settingsOpen) {
         val google by googleViewModel.state.collectAsStateWithLifecycle()
@@ -65,12 +76,18 @@ internal fun JournalApp(
             TimelineScreen(
                 selection = selection,
                 state = timeline,
+                listState = if (searchQuery == null) timelineScroll else searchScroll,
+                calendarExpanded = calendarExpanded,
+                onToggleCalendar = {
+                    calendarExpanded = !calendarExpanded
+                    preferences.edit().putBoolean("calendar_expanded", calendarExpanded).apply()
+                },
                 searchQuery = searchQuery,
                 onSearch = viewModel::openSearch,
                 onCloseSearch = viewModel::closeSearch,
                 onQueryChange = viewModel::search,
                 onSelectDate = viewModel::selectDate,
-                onMoveMonth = viewModel::moveMonth,
+                onVisibleDate = viewModel::followVisibleDate,
                 onRetry = viewModel::retryTimeline,
                 onAdd = viewModel::createEntry,
                 onOpen = viewModel::openEntry,

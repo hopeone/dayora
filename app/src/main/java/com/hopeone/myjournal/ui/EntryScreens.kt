@@ -97,7 +97,7 @@ fun DetailScreen(
                             Text(entry.title, style = MaterialTheme.typography.headlineMedium)
                         }
                         if (entry.body.isNotBlank()) {
-                            Text(entry.body, style = MaterialTheme.typography.bodyLarge)
+                            JournalLinkedBody(entry.body)
                         }
                     }
                 }

@@ -4,6 +4,8 @@
     <string name="edit_entry">Edit entry</string>
     <string name="entry_details">Entry</string>
     <string name="previous_month">Previous month</string>
+    <string name="collapse_calendar">Collapse calendar</string>
+    <string name="expand_calendar">Expand calendar</string>
     <string name="next_month">Next month</string>
     <string name="date_has_entries">%1$s, has entries</string>
     <string name="all_entries">All entries</string>
@@ -64,6 +66,7 @@
     <string name="select_date">Select</string>
     <string name="optional_title">Title (optional)</string>
     <string name="body">Body</string>
+    <string name="browser_unavailable">No browser is available to open this link.</string>
     <string name="save">Save</string>
     <string name="edit">Edit</string>
     <string name="delete">Delete</string>

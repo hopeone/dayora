@@ -21,7 +21,12 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class CalendarSelection(val date: LocalDate, val month: YearMonth = YearMonth.from(date))
+data class CalendarSelection(val date: LocalDate, val month: YearMonth = YearMonth.from(date)) {
+    fun dateInMonth(offset: Long): LocalDate {
+        val target = month.plusMonths(offset)
+        return target.atDay(date.dayOfMonth.coerceAtMost(target.lengthOfMonth()))
+    }
+}
 
 data class TimelineState(
     val entriesByDate: Map<LocalDate, List<EntryWithPhotos>> = emptyMap(),
@@ -102,10 +107,8 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
         selection.value = CalendarSelection(date)
     }
 
-    fun moveMonth(offset: Long) {
-        val current = selection.value
-        val nextMonth = current.month.plusMonths(offset)
-        selectDate(nextMonth.atDay(current.date.dayOfMonth.coerceAtMost(nextMonth.lengthOfMonth())))
+    fun followVisibleDate(date: LocalDate) {
+        if (selection.value.month != YearMonth.from(date)) selectDate(date)
     }
 
     fun retryTimeline() {

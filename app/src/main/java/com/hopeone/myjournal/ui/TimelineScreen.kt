@@ -1,9 +1,14 @@
 package com.hopeone.myjournal.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -34,13 +40,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -51,10 +64,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import com.hopeone.myjournal.R
 import com.hopeone.myjournal.data.EntryWithPhotos
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
@@ -64,18 +80,62 @@ import java.util.Locale
 fun TimelineScreen(
     selection: CalendarSelection,
     state: TimelineState,
+    listState: LazyListState,
+    calendarExpanded: Boolean,
+    onToggleCalendar: () -> Unit,
     searchQuery: String?,
     onSearch: () -> Unit,
     onCloseSearch: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
-    onMoveMonth: (Long) -> Unit,
+    onVisibleDate: (LocalDate) -> Unit,
     onRetry: () -> Unit,
     onAdd: () -> Unit,
     onOpen: (EntryWithPhotos) -> Unit,
     onSettings: () -> Unit,
 ) {
     val addLabel = stringResource(R.string.add_entry)
+    val positions = remember(state.entriesByDate) {
+        TimelinePositions(state.entriesByDate.mapValues { it.value.size })
+    }
+    val datesByEntry = remember(state.entriesByDate) {
+        buildMap {
+            for ((date, records) in state.entriesByDate) {
+                records.forEach { put(it.entry.id, date) }
+            }
+        }
+    }
+    val currentDatesByEntry by rememberUpdatedState(datesByEntry)
+    val currentOnVisibleDate by rememberUpdatedState(onVisibleDate)
+    val followCalendar = remember(listState) {
+        object : NestedScrollConnection {
+            private var followingGesture = false
+
+            fun stopFollowing() { followingGesture = false }
+
+            fun reportVisibleDate() {
+                val key = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                    it.index >= listState.firstVisibleItemIndex && it.key != "timelineHeading"
+                }?.key as? String ?: return
+                // 카드 UUID를 유지해 날짜 변경이나 동기화 후에도 목록 위치가 보존되도록 한다.
+                val date = if (key.startsWith("date:")) LocalDate.parse(key.substringAfter(':'))
+                else currentDatesByEntry[key]
+                date?.let(currentOnVisibleDate)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) followingGesture = true
+                if (followingGesture && consumed.y != 0f) reportVisibleDate()
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (followingGesture) reportVisibleDate()
+                stopFollowing()
+                return Velocity.Zero
+            }
+        }
+    }
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
@@ -84,6 +144,10 @@ fun TimelineScreen(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
                         if (searchQuery == null) {
+                            CalendarToggle(calendarExpanded) {
+                                if (!calendarExpanded) followCalendar.reportVisibleDate()
+                                onToggleCalendar()
+                            }
                             TextButton(onClick = onSearch) { Text(stringResource(R.string.search)) }
                             TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
                         } else {
@@ -113,69 +177,112 @@ fun TimelineScreen(
             }
         },
     ) { insets ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (searchQuery == null) {
-                item(key = "calendar") {
-                    MonthCalendar(selection, state.markedDates, onSelectDate, onMoveMonth)
-                }
-            }
-            item(key = "timelineHeading") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            val compact = maxHeight < 470.dp
+            val dayHeight = if (compact) ((maxHeight - 174.dp) / 6).coerceIn(18.dp, 44.dp) else 48.dp
+            Column(Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = searchQuery == null && calendarExpanded,
+                    enter = expandVertically(expandFrom = Alignment.Top),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top),
                 ) {
-                    Text(
-                        text = stringResource(
-                            if (searchQuery.isNullOrBlank()) R.string.all_entries else R.string.search_results,
-                        ),
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge,
+                    MonthCalendar(
+                        selection, state.markedDates,
+                        onSelectDate = { date ->
+                            followCalendar.stopFollowing()
+                            onSelectDate(date)
+                            positions.forDate(date)?.let { listState.requestScrollToItem(it) }
+                        },
+                        onMoveMonth = { offset ->
+                            followCalendar.stopFollowing()
+                            val date = selection.dateInMonth(offset)
+                            onSelectDate(date)
+                            positions.forMonth(YearMonth.from(date))?.let { listState.requestScrollToItem(it) }
+                        },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        compact = compact,
+                        dayHeight = dayHeight,
                     )
-                    if (!state.loading && !state.failed) {
-                        Text(
-                            pluralStringResource(R.plurals.entry_count, state.entryCount, state.entryCount),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().weight(1f).then(
+                        if (searchQuery == null) Modifier.nestedScroll(followCalendar) else Modifier,
+                    ),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "timelineHeading") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (searchQuery.isNullOrBlank()) R.string.all_entries else R.string.search_results,
+                                ),
+                                modifier = Modifier.weight(1f).semantics { heading() },
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            if (!state.loading && !state.failed) {
+                                Text(
+                                    pluralStringResource(R.plurals.entry_count, state.entryCount, state.entryCount),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    when {
+                        state.loading -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        state.failed -> item {
+                            Text(stringResource(R.string.load_error))
+                            TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                        }
+                        state.entriesByDate.isEmpty() -> item {
+                            Text(
+                                stringResource(
+                                    if (searchQuery.isNullOrBlank()) R.string.empty_timeline else R.string.empty_search,
+                                ),
+                                modifier = Modifier.padding(vertical = 18.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                        else -> state.entriesByDate.forEach { (date, entries) ->
+                            // 제목 줄과 각 카드를 별도 항목으로 두어 화면에 필요한 항목만 구성한다.
+                            item(key = "date:$date", contentType = "dateHeading") {
+                                Text(
+                                    formatDate(date),
+                                    modifier = Modifier.padding(top = 8.dp).semantics { heading() },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            items(entries, key = { it.entry.id }, contentType = { "entry" }) { record ->
+                                EntryCard(record, onClick = { onOpen(record) })
+                            }
+                        }
                     }
                 }
             }
-            when {
-                state.loading -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                state.failed -> item {
-                    Text(stringResource(R.string.load_error))
-                    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
-                }
-                state.entriesByDate.isEmpty() -> item {
-                    Text(
-                        stringResource(
-                            if (searchQuery.isNullOrBlank()) R.string.empty_timeline else R.string.empty_search,
-                        ),
-                        modifier = Modifier.padding(vertical = 18.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
-                else -> state.entriesByDate.forEach { (date, entries) ->
-                    // 제목 줄과 각 카드를 별도 항목으로 두어 화면에 필요한 항목만 구성한다.
-                    item(key = "date:$date", contentType = "dateHeading") {
-                        Text(
-                            formatDate(date),
-                            modifier = Modifier.padding(top = 8.dp).semantics { heading() },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    items(entries, key = { it.entry.id }, contentType = { "entry" }) { record ->
-                        EntryCard(record, onClick = { onOpen(record) })
-                    }
-                }
-            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarToggle(expanded: Boolean, onClick: () -> Unit) {
+    val label = stringResource(if (expanded) R.string.collapse_calendar else R.string.expand_calendar)
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+        Canvas(Modifier.size(24.dp)) {
+            val middle = Offset(center.x, center.y + (if (expanded) -3.dp else 3.dp).toPx())
+            val edgeY = center.y + (if (expanded) 3.dp else -3.dp).toPx()
+            val halfWidth = 5.dp.toPx()
+            val stroke = 2.dp.toPx()
+            drawLine(color, Offset(center.x - halfWidth, edgeY), middle, stroke, StrokeCap.Round)
+            drawLine(color, middle, Offset(center.x + halfWidth, edgeY), stroke, StrokeCap.Round)
         }
     }
 }
@@ -186,6 +293,9 @@ private fun MonthCalendar(
     markedDates: Set<LocalDate>,
     onSelectDate: (LocalDate) -> Unit,
     onMoveMonth: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    dayHeight: Dp = 48.dp,
 ) {
     val month = selection.month
     val locale = Locale.getDefault()
@@ -196,12 +306,13 @@ private fun MonthCalendar(
     val today = LocalDate.now()
 
     Surface(
+        modifier = modifier,
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                MonthButton("‹", stringResource(R.string.previous_month)) { onMoveMonth(-1) }
+                MonthButton("‹", stringResource(R.string.previous_month), compact) { onMoveMonth(-1) }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Text(
                         formatMonth(month),
@@ -210,12 +321,12 @@ private fun MonthCalendar(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                MonthButton("›", stringResource(R.string.next_month)) { onMoveMonth(1) }
+                MonthButton("›", stringResource(R.string.next_month), compact) { onMoveMonth(1) }
             }
             Row(Modifier.fillMaxWidth()) {
                 repeat(7) { index ->
                     val day = DayOfWeek.of((firstDayOfWeek.value - 1 + index) % 7 + 1)
-                    Box(Modifier.weight(1f).height(30.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).height(if (compact) 22.dp else 30.dp), contentAlignment = Alignment.Center) {
                         Text(
                             day.getDisplayName(TextStyle.SHORT_STANDALONE, locale),
                             style = MaterialTheme.typography.labelMedium,
@@ -239,9 +350,10 @@ private fun MonthCalendar(
                                 hasEntries = date in markedDates,
                                 onClick = { onSelectDate(date) },
                                 modifier = Modifier.weight(1f),
+                                dayHeight = dayHeight,
                             )
                         } else {
-                            Spacer(Modifier.weight(1f).height(48.dp))
+                            Spacer(Modifier.weight(1f).height(dayHeight))
                         }
                     }
                 }
@@ -251,8 +363,9 @@ private fun MonthCalendar(
 }
 
 @Composable
-private fun MonthButton(symbol: String, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+private fun MonthButton(symbol: String, label: String, compact: Boolean, onClick: () -> Unit) {
+    val size = if (compact) Modifier.height(36.dp) else Modifier
+    IconButton(onClick = onClick, modifier = size.semantics { contentDescription = label }) {
         Text(symbol, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineMedium)
     }
 }
@@ -265,6 +378,7 @@ private fun CalendarDay(
     hasEntries: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
+    dayHeight: Dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val label = formatDate(date)
@@ -273,13 +387,13 @@ private fun CalendarDay(
     val ink = if (selected) colors.onPrimary else colors.onSurface
     val outline = if (today && !selected) colors.primary else Color.Transparent
     Box(
-        modifier.height(48.dp)
+        modifier.height(dayHeight)
             .selectable(selected = selected, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(36.dp).background(fill, CircleShape).border(1.dp, outline, CircleShape),
+            Modifier.size(minOf(36.dp, dayHeight)).background(fill, CircleShape).border(1.dp, outline, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -291,7 +405,8 @@ private fun CalendarDay(
             )
             if (hasEntries) {
                 Box(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(4.dp)
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = if (dayHeight < 30.dp) 1.dp else 4.dp)
+                        .size(if (dayHeight < 30.dp) 3.dp else 4.dp)
                         .background(if (selected) colors.onPrimary else colors.primary, CircleShape),
                 )
             }

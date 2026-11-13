@@ -3,6 +3,8 @@
     <string name="edit_entry">기록 수정</string>
     <string name="entry_details">기록 상세</string>
     <string name="previous_month">이전 달</string>
+    <string name="collapse_calendar">달력 접기</string>
+    <string name="expand_calendar">달력 펼치기</string>
     <string name="next_month">다음 달</string>
     <string name="date_has_entries">%1$s, 기록 있음</string>
     <string name="all_entries">전체 기록</string>
@@ -63,6 +65,7 @@
     <string name="select_date">선택</string>
     <string name="optional_title">제목 (선택)</string>
     <string name="body">본문</string>
+    <string name="browser_unavailable">이 링크를 열 수 있는 브라우저가 없습니다.</string>
     <string name="save">저장</string>
     <string name="edit">수정</string>
     <string name="delete">삭제</string>
