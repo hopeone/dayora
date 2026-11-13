@@ -1,9 +1,11 @@
 package com.hopeone.myjournal.ui
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.hopeone.myjournal.data.JournalEntry
+import com.hopeone.myjournal.data.EntryWithPhotos
 import com.hopeone.myjournal.data.JournalRepository
+import com.hopeone.myjournal.data.PhotoFile
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -21,7 +24,8 @@ import kotlinx.coroutines.launch
 data class CalendarSelection(val date: LocalDate, val month: YearMonth = YearMonth.from(date))
 
 data class TimelineState(
-    val entriesByDate: Map<LocalDate, List<JournalEntry>> = emptyMap(),
+    val entriesByDate: Map<LocalDate, List<EntryWithPhotos>> = emptyMap(),
+    val markedDates: Set<LocalDate> = emptySet(),
     val entryCount: Int = 0,
     val loading: Boolean = true,
     val failed: Boolean = false,
@@ -29,14 +33,15 @@ data class TimelineState(
 
 sealed interface EntryScreen {
     data object Timeline : EntryScreen
-    data class Detail(val entry: JournalEntry) : EntryScreen
+    data class Detail(val record: EntryWithPhotos) : EntryScreen
     data class Editor(
-        val original: JournalEntry?,
+        val original: EntryWithPhotos?,
         val date: LocalDate,
         val title: String = "",
         val body: String = "",
+        val photos: List<PhotoFile> = emptyList(),
     ) : EntryScreen {
-        val canSave: Boolean get() = title.isNotBlank() || body.isNotBlank()
+        val canSave: Boolean get() = title.isNotBlank() || body.isNotBlank() || photos.isNotEmpty()
     }
 }
 
@@ -46,7 +51,13 @@ data class EntryUiState(
     val error: EntryError? = null,
 )
 
-enum class EntryError { Save, Delete }
+enum class EntryError { Save, Delete, ImportPhotos }
+
+private data class Records(
+    val entries: List<EntryWithPhotos> = emptyList(),
+    val loading: Boolean = true,
+    val failed: Boolean = false,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class JournalViewModel(private val repository: JournalRepository) : ViewModel() {
@@ -54,20 +65,38 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
     val calendarSelection = selection.asStateFlow()
 
     private val reload = MutableStateFlow(0)
+    private val _searchQuery = MutableStateFlow<String?>(null)
+    val searchQuery = _searchQuery.asStateFlow()
     private val _entryUi = MutableStateFlow(EntryUiState())
     val entryUi = _entryUi.asStateFlow()
 
     // 달력 선택과 전체 목록을 분리해 날짜나 월을 바꿔도 다시 조회하지 않는다.
-    val timeline = reload
-        .flatMapLatest {
-            repository.observeEntries()
-                .map { entries ->
-                    // groupBy는 조회된 순서를 보존하며, 날짜 키는 달력의 점 표시에도 사용한다.
-                    TimelineState(entries.groupBy { it.date }, entries.size, loading = false)
-                }
-                .onStart { emit(TimelineState()) }
-                .catch { emit(TimelineState(loading = false, failed = true)) }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TimelineState())
+    private val records = reload.flatMapLatest {
+        repository.observeEntries()
+            .map { Records(it, loading = false) }
+            .onStart { emit(Records()) }
+            .catch { emit(Records(loading = false, failed = true)) }
+    }
+
+    val timeline = combine(records, searchQuery) { result, input ->
+        val query = input.orEmpty().trim()
+        // 검색은 전체 기록의 제목과 본문에만 적용하고 달력의 점 표시는 유지한다.
+        val visible = if (query.isEmpty()) result.entries else result.entries.filter {
+            it.entry.title.contains(query, ignoreCase = true) ||
+                it.entry.body.contains(query, ignoreCase = true)
+        }
+        TimelineState(
+            entriesByDate = visible.groupBy { it.entry.date },
+            markedDates = result.entries.mapTo(mutableSetOf()) { it.entry.date },
+            entryCount = visible.size,
+            loading = result.loading,
+            failed = result.failed,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TimelineState())
+
+    fun openSearch() { _searchQuery.value = "" }
+    fun closeSearch() { _searchQuery.value = null }
+    fun search(query: String) { _searchQuery.value = query }
 
     fun selectDate(date: LocalDate) {
         selection.value = CalendarSelection(date)
@@ -87,19 +116,43 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
         _entryUi.value = EntryUiState(EntryScreen.Editor(null, selection.value.date))
     }
 
-    fun openEntry(entry: JournalEntry) {
-        _entryUi.value = EntryUiState(EntryScreen.Detail(entry))
+    fun openEntry(record: EntryWithPhotos) {
+        _entryUi.value = EntryUiState(EntryScreen.Detail(record))
     }
 
     fun editEntry() {
         val detail = _entryUi.value.screen as? EntryScreen.Detail ?: return
-        val entry = detail.entry
-        _entryUi.value = EntryUiState(EntryScreen.Editor(entry, entry.date, entry.title, entry.body))
+        val entry = detail.record.entry
+        _entryUi.value = EntryUiState(
+            EntryScreen.Editor(detail.record, entry.date, entry.title, entry.body, detail.record.photos.map { it.file }),
+        )
     }
 
     fun changeDate(date: LocalDate) = updateEditor { copy(date = date) }
     fun changeTitle(title: String) = updateEditor { copy(title = title) }
     fun changeBody(body: String) = updateEditor { copy(body = body) }
+
+    fun addPhotos(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val editor = _entryUi.value.screen as? EntryScreen.Editor ?: return
+        writeEntry(EntryError.ImportPhotos) {
+            val imported = repository.importPhotos(uris)
+            editor.copy(photos = editor.photos + imported)
+        }
+    }
+
+    fun removePhoto(photo: PhotoFile) {
+        val editor = _entryUi.value.screen as? EntryScreen.Editor ?: return
+        // 기존 사진은 저장할 때만 제거하고, 이번 편집에서 복사한 사진은 즉시 정리한다.
+        if (editor.original?.photos?.any { it.file.id == photo.id } == true) {
+            updateEditor { copy(photos = photos - photo) }
+        } else {
+            writeEntry(EntryError.ImportPhotos) {
+                repository.discardDraftPhotos(listOf(photo))
+                editor.copy(photos = editor.photos - photo)
+            }
+        }
+    }
 
     private fun updateEditor(change: EntryScreen.Editor.() -> EntryScreen.Editor) {
         if (_entryUi.value.busy) return
@@ -110,35 +163,46 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
     fun goBack() {
         if (_entryUi.value.busy) return
         val editor = _entryUi.value.screen as? EntryScreen.Editor
-        _entryUi.value = EntryUiState(
-            editor?.original?.let { EntryScreen.Detail(it) } ?: EntryScreen.Timeline,
-        )
+        val destination = editor?.original?.let { EntryScreen.Detail(it) } ?: EntryScreen.Timeline
+        val existing = editor?.original?.photos.orEmpty().mapTo(hashSetOf()) { it.file.id }
+        val draftPhotos = editor?.photos.orEmpty().filterNot { it.id in existing }
+        if (draftPhotos.isEmpty()) {
+            _entryUi.value = EntryUiState(destination)
+        } else {
+            writeEntry(EntryError.ImportPhotos) {
+                repository.discardDraftPhotos(draftPhotos)
+                destination
+            }
+        }
     }
 
     fun saveEntry() {
         val editor = _entryUi.value.screen as? EntryScreen.Editor ?: return
         if (!editor.canSave) return
         writeEntry(EntryError.Save) {
-            repository.save(editor.original?.id, editor.date, editor.title, editor.body)
+            repository.save(editor.original?.entry?.id, editor.date, editor.title, editor.body, editor.photos)
             // 작성일을 옮긴 경우에도 저장한 기록이 있는 날짜로 돌아간다.
             selectDate(editor.date)
+            EntryScreen.Timeline
         }
     }
 
     fun deleteEntry() {
         val detail = _entryUi.value.screen as? EntryScreen.Detail ?: return
-        writeEntry(EntryError.Delete) { repository.delete(detail.entry.id) }
+        writeEntry(EntryError.Delete) {
+            repository.delete(detail.record.entry.id)
+            EntryScreen.Timeline
+        }
     }
 
-    private fun writeEntry(error: EntryError, operation: suspend () -> Unit) {
+    private fun writeEntry(error: EntryError, operation: suspend () -> EntryScreen) {
         val current = _entryUi.value
         if (current.busy) return
         // 저장과 삭제를 한 번에 하나씩 실행하고 실패하면 입력을 유지한다.
         _entryUi.value = current.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
-                operation()
-                _entryUi.value = EntryUiState()
+                _entryUi.value = EntryUiState(operation())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

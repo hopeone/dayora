@@ -8,6 +8,17 @@
     <string name="all_entries">전체 기록</string>
     <string name="empty_timeline">아직 기록이 없습니다.</string>
     <string name="untitled_entry">제목 없음</string>
+    <string name="search">검색</string>
+    <string name="search_title_body">제목과 본문 검색</string>
+    <string name="search_results">검색 결과</string>
+    <string name="empty_search">일치하는 기록이 없습니다.</string>
+    <string name="close">닫기</string>
+    <string name="add_photos">사진 추가</string>
+    <string name="open_photo">사진 확대 보기</string>
+    <string name="attached_photo">첨부 사진</string>
+    <string name="remove_photo">사진 제거</string>
+    <string name="photo_unavailable">사진을 열 수 없습니다.</string>
+    <string name="photo_import_error">사진을 추가하지 못했습니다. 다시 시도해 주세요.</string>
     <string name="load_error">기록을 불러오지 못했습니다.</string>
     <string name="retry">다시 시도</string>
     <string name="entry_date">작성일</string>

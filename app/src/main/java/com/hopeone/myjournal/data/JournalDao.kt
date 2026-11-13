@@ -3,6 +3,7 @@ package com.hopeone.myjournal.data
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
@@ -10,13 +11,26 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface JournalDao {
     // 전체 기록을 작성일 최신순으로 읽고, 같은 날은 최근에 생성한 기록을 먼저 표시한다.
+    @Transaction
     @Query(
         """
         SELECT * FROM journal_entries
         ORDER BY date DESC, createdAt DESC, id ASC
         """
     )
-    fun observeEntries(): Flow<List<JournalEntry>>
+    fun observeEntries(): Flow<List<EntryWithPhotos>>
+
+    @Query("SELECT * FROM journal_photos WHERE entryId = :entryId ORDER BY position, id")
+    suspend fun photosForEntry(entryId: String): List<JournalPhoto>
+
+    @Query("SELECT relativePath FROM journal_photos")
+    suspend fun photoPaths(): List<String>
+
+    @Insert
+    suspend fun insertPhotos(photos: List<JournalPhoto>)
+
+    @Query("DELETE FROM journal_photos WHERE entryId = :entryId")
+    suspend fun deletePhotos(entryId: String)
 
     @Insert
     suspend fun insert(entry: JournalEntry)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,14 +26,20 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -45,7 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hopeone.myjournal.R
-import com.hopeone.myjournal.data.JournalEntry
+import com.hopeone.myjournal.data.EntryWithPhotos
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -57,15 +64,45 @@ import java.util.Locale
 fun TimelineScreen(
     selection: CalendarSelection,
     state: TimelineState,
+    searchQuery: String?,
+    onSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    onQueryChange: (String) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onMoveMonth: (Long) -> Unit,
     onRetry: () -> Unit,
     onAdd: () -> Unit,
-    onOpen: (JournalEntry) -> Unit,
+    onOpen: (EntryWithPhotos) -> Unit,
 ) {
     val addLabel = stringResource(R.string.add_entry)
     Scaffold(
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
+        modifier = Modifier.imePadding(),
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.app_name)) },
+                    actions = {
+                        if (searchQuery == null) {
+                            TextButton(onClick = onSearch) { Text(stringResource(R.string.search)) }
+                        } else {
+                            TextButton(onClick = onCloseSearch) { Text(stringResource(R.string.close)) }
+                        }
+                    },
+                )
+                if (searchQuery != null) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onQueryChange,
+                        label = { Text(stringResource(R.string.search_title_body)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                            .focusRequester(focus),
+                    )
+                }
+            }
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = onAdd, modifier = Modifier.semantics {
                 contentDescription = addLabel
@@ -79,8 +116,10 @@ fun TimelineScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "calendar") {
-                MonthCalendar(selection, state.entriesByDate.keys, onSelectDate, onMoveMonth)
+            if (searchQuery == null) {
+                item(key = "calendar") {
+                    MonthCalendar(selection, state.markedDates, onSelectDate, onMoveMonth)
+                }
             }
             item(key = "timelineHeading") {
                 Row(
@@ -89,7 +128,9 @@ fun TimelineScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.all_entries),
+                        text = stringResource(
+                            if (searchQuery.isNullOrBlank()) R.string.all_entries else R.string.search_results,
+                        ),
                         modifier = Modifier.weight(1f).semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
                     )
@@ -110,7 +151,9 @@ fun TimelineScreen(
                 }
                 state.entriesByDate.isEmpty() -> item {
                     Text(
-                        stringResource(R.string.empty_timeline),
+                        stringResource(
+                            if (searchQuery.isNullOrBlank()) R.string.empty_timeline else R.string.empty_search,
+                        ),
                         modifier = Modifier.padding(vertical = 18.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge,
@@ -126,8 +169,8 @@ fun TimelineScreen(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    items(entries, key = { it.id }, contentType = { "entry" }) { entry ->
-                        EntryCard(entry, onClick = { onOpen(entry) })
+                    items(entries, key = { it.entry.id }, contentType = { "entry" }) { record ->
+                        EntryCard(record, onClick = { onOpen(record) })
                     }
                 }
             }
@@ -255,26 +298,45 @@ private fun CalendarDay(
 }
 
 @Composable
-private fun EntryCard(entry: JournalEntry, onClick: () -> Unit) {
+private fun EntryCard(record: EntryWithPhotos, onClick: () -> Unit) {
+    val entry = record.entry
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(
-                entry.title.ifBlank { stringResource(R.string.untitled_entry) },
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (entry.body.isNotBlank()) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    entry.body,
-                    style = MaterialTheme.typography.bodyMedium,
+                    formatDate(entry.date),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
+                )
+                Text(
+                    entry.title.ifBlank { stringResource(R.string.untitled_entry) },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                )
+                if (entry.body.isNotBlank()) {
+                    Text(
+                        entry.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            record.photos.firstOrNull()?.let { photo ->
+                JournalPhotoImage(
+                    photo.file,
+                    Modifier.size(80.dp).clip(MaterialTheme.shapes.medium),
+                    description = stringResource(R.string.attached_photo),
                 )
             }
         }

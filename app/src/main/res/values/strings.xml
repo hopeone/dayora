@@ -9,6 +9,17 @@
     <string name="all_entries">All entries</string>
     <string name="empty_timeline">No entries yet.</string>
     <string name="untitled_entry">Untitled</string>
+    <string name="search">Search</string>
+    <string name="search_title_body">Search titles and body text</string>
+    <string name="search_results">Search results</string>
+    <string name="empty_search">No matching entries.</string>
+    <string name="close">Close</string>
+    <string name="add_photos">Add photos</string>
+    <string name="open_photo">View photo</string>
+    <string name="attached_photo">Attached photo</string>
+    <string name="remove_photo">Remove photo</string>
+    <string name="photo_unavailable">Photo unavailable</string>
+    <string name="photo_import_error">Couldn’t add photos. Try again.</string>
     <string name="load_error">Couldn’t load entries.</string>
     <string name="retry">Try again</string>
     <string name="entry_date">Date</string>

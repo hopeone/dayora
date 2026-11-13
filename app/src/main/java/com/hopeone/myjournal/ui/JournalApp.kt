@@ -8,7 +8,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun JournalApp(viewModel: JournalViewModel) {
     val ui by viewModel.entryUi.collectAsStateWithLifecycle()
-    BackHandler(enabled = ui.screen != EntryScreen.Timeline, onBack = viewModel::goBack)
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    BackHandler(enabled = ui.screen != EntryScreen.Timeline || searchQuery != null) {
+        if (ui.screen == EntryScreen.Timeline) viewModel.closeSearch() else viewModel.goBack()
+    }
 
     when (val screen = ui.screen) {
         EntryScreen.Timeline -> {
@@ -18,6 +21,10 @@ fun JournalApp(viewModel: JournalViewModel) {
             TimelineScreen(
                 selection = selection,
                 state = timeline,
+                searchQuery = searchQuery,
+                onSearch = viewModel::openSearch,
+                onCloseSearch = viewModel::closeSearch,
+                onQueryChange = viewModel::search,
                 onSelectDate = viewModel::selectDate,
                 onMoveMonth = viewModel::moveMonth,
                 onRetry = viewModel::retryTimeline,
@@ -26,7 +33,7 @@ fun JournalApp(viewModel: JournalViewModel) {
             )
         }
         is EntryScreen.Detail -> DetailScreen(
-            entry = screen.entry,
+            record = screen.record,
             busy = ui.busy,
             error = ui.error,
             onBack = viewModel::goBack,
@@ -41,6 +48,8 @@ fun JournalApp(viewModel: JournalViewModel) {
             onDateChange = viewModel::changeDate,
             onTitleChange = viewModel::changeTitle,
             onBodyChange = viewModel::changeBody,
+            onPhotosPicked = viewModel::addPhotos,
+            onRemovePhoto = viewModel::removePhoto,
             onSave = viewModel::saveEntry,
         )
     }
