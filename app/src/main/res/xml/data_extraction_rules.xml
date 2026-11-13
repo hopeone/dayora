@@ -6,6 +6,8 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="google_connection.xml" />
+        <exclude domain="sharedpref" path="journal_sync.xml" />
+        <exclude domain="file" path="sync_staging" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -13,5 +15,7 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="google_connection.xml" />
+        <exclude domain="sharedpref" path="journal_sync.xml" />
+        <exclude domain="file" path="sync_staging" />
     </device-transfer>
 </data-extraction-rules>

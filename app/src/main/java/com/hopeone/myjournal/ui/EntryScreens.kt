@@ -87,6 +87,9 @@ fun DetailScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { Text(formatDate(entry.date), style = MaterialTheme.typography.titleMedium) }
+            if (record.sync?.conflict == true) {
+                item { Text(stringResource(R.string.sync_conflict), color = MaterialTheme.colorScheme.primary) }
+            }
             item {
                 SelectionContainer {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

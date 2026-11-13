@@ -324,6 +324,9 @@ private fun EntryCard(record: EntryWithPhotos, onClick: () -> Unit) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (record.sync?.conflict == true) {
+                    Text(stringResource(R.string.sync_conflict), style = MaterialTheme.typography.labelMedium)
+                }
                 if (entry.body.isNotBlank()) {
                     Text(
                         entry.body,

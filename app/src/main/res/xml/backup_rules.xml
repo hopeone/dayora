@@ -7,6 +7,8 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="google_connection.xml" />
+    <exclude domain="sharedpref" path="journal_sync.xml" />
+    <exclude domain="file" path="sync_staging" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

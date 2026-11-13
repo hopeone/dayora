@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class JournalPhotoStorageTest {
     @Test
-    fun migrationPreservesEntryAndPhotoChangesCleanUpFiles() = runBlocking {
+    fun migrationsAndHistoryPreserveOriginalPhotos() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val testId = UUID.randomUUID().toString()
         val databaseName = "migration-$testId.db"
@@ -50,7 +50,7 @@ class JournalPhotoStorageTest {
             old.version = 1
         }
         val db = Room.databaseBuilder(app, JournalDatabase::class.java, databaseName)
-            .addMigrations(JournalDatabase.migration1To2)
+            .addMigrations(JournalDatabase.migration1To2, JournalDatabase.migration2To3)
             .build()
         try {
             val repository = JournalRepository(db, context)
@@ -84,15 +84,59 @@ class JournalPhotoStorageTest {
             assertEquals(date.plusDays(1), edited.entry.date)
             assertEquals(files.last(), edited.photos.single().file)
             assertEquals(0, edited.photos.single().position)
-            assertFalse(File(directory, files.first().relativePath).exists())
+            assertTrue(File(directory, files.first().relativePath).exists())
 
             repository.delete(testId)
             assertTrue(repository.observeEntries().first().isEmpty())
-            assertTrue(db.journalDao().photoPaths().isEmpty())
-            assertFalse(File(directory, files.last().relativePath).exists())
+            assertTrue(File(directory, files.last().relativePath).exists())
         } finally {
             db.close()
             app.deleteDatabase(databaseName)
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun versionTwoPhotoAndEntrySurviveUpgrade() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = UUID.randomUUID().toString()
+        val photoId = UUID.randomUUID().toString()
+        val name = "migration-v2-$id.db"
+        val directory = File(app.cacheDir, id).apply { mkdirs() }
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = directory
+        }
+        val original = File(directory, "journal_photos/$photoId")
+        original.parentFile?.mkdirs()
+        original.writeText("original photo")
+        val path = app.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(path, null).use { old ->
+            old.execSQL("CREATE TABLE journal_entries (id TEXT NOT NULL PRIMARY KEY, date INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)")
+            old.execSQL("CREATE INDEX index_journal_entries_date_createdAt ON journal_entries(date, createdAt)")
+            old.execSQL("CREATE TABLE journal_photos (id TEXT NOT NULL PRIMARY KEY, relativePath TEXT NOT NULL, entryId TEXT NOT NULL, position INTEGER NOT NULL, FOREIGN KEY(entryId) REFERENCES journal_entries(id) ON DELETE CASCADE)")
+            old.execSQL("CREATE INDEX index_journal_photos_entryId_position ON journal_photos(entryId, position)")
+            old.execSQL("INSERT INTO journal_entries VALUES (?, 100, 'v2 title', 'v2 body', 200, 300)", arrayOf(id))
+            old.execSQL("INSERT INTO journal_photos VALUES (?, ?, ?, 0)", arrayOf(photoId, "journal_photos/$photoId", id))
+            old.version = 2
+        }
+        val db = Room.databaseBuilder(app, JournalDatabase::class.java, name)
+            .addMigrations(JournalDatabase.migration2To3).build()
+        try {
+            val repository = JournalRepository(db, context)
+            val before = repository.observeEntries().first().single()
+            assertEquals("v2 body", before.entry.body)
+            assertEquals(photoId, before.photos.single().file.id)
+            repository.seedLegacy()
+            val after = repository.observeEntries().first().single()
+            assertEquals(before.entry, after.entry)
+            assertEquals(before.photos, after.photos)
+            assertEquals("original photo", original.readText())
+            assertEquals(1, repository.syncDao.pending().size)
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
             directory.deleteRecursively()
         }
     }

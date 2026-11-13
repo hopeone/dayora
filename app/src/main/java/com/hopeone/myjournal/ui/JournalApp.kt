@@ -26,6 +26,7 @@ internal fun JournalApp(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     if (settingsOpen) {
         val google by googleViewModel.state.collectAsStateWithLifecycle()
+        val sync by googleViewModel.syncState.collectAsStateWithLifecycle(googleViewModel.initialSyncState)
         val contract = remember { ActivityResultContracts.StartIntentSenderForResult() }
         val launcher = rememberLauncherForActivityResult(contract) {
             googleViewModel.consentResult(it.resultCode, it.data)
@@ -43,10 +44,12 @@ internal fun JournalApp(
         BackHandler { if (!google.busy) settingsOpen = false }
         GoogleSettingsScreen(
             state = google,
+            sync = sync,
             onBack = { settingsOpen = false },
             onConnect = { googleViewModel.connect(activity) },
             onTest = googleViewModel::testConnection,
             onDisconnect = googleViewModel::disconnect,
+            onSync = googleViewModel::syncNow,
         )
         return
     }

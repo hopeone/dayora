@@ -3,25 +3,36 @@ package com.hopeone.myjournal.data
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.hopeone.myjournal.sync.JournalRevision
+import com.hopeone.myjournal.sync.RevisionPhoto
+import com.hopeone.myjournal.sync.checkedUuid
+import com.hopeone.myjournal.sync.fileHash
+import com.hopeone.myjournal.sync.resolveRevisions
+import com.hopeone.myjournal.sync.stableUuid
+import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 // 화면에서 SQL이나 저장 형식을 직접 다루지 않도록 기록 조회와 저장을 모은다.
-class JournalRepository(private val database: JournalDatabase, context: Context) {
+class JournalRepository(
+    private val database: JournalDatabase,
+    context: Context,
+    private val scheduleSync: () -> Unit = {},
+) {
     private val dao = database.journalDao()
+    internal val syncDao = database.syncDao()
+    private val filesDir = context.filesDir
     private val storage = JournalPhotoStorage(context.applicationContext)
     private val photoWrites = Mutex()
-    private var cleanedAtStartup = false
 
     fun observeEntries() = dao.observeEntries()
-        .onStart { withPhotoStorage { } }
         .map { records ->
             records.map { record -> record.copy(photos = record.photos.sortedBy { it.position }) }
         }
@@ -41,44 +52,136 @@ class JournalRepository(private val database: JournalDatabase, context: Context)
         photos.forEach { storage.delete(it.relativePath) }
     }
 
-    suspend fun save(id: String?, date: LocalDate, title: String, body: String, photos: List<PhotoFile>) =
+    suspend fun save(
+        id: String?, date: LocalDate, title: String, body: String, photos: List<PhotoFile>,
+        original: EntryWithPhotos? = null,
+    ) {
         withPhotoStorage {
             require(title.isNotBlank() || body.isNotBlank() || photos.isNotEmpty())
+            val attachments = photos.map { revisionPhoto(it) }
+            val parent = id?.let { baseRevision(it, original) }
+            val entryId = parent?.entryId ?: UUID.randomUUID().toString()
             val now = Instant.now()
-            val entryId = id ?: UUID.randomUUID().toString()
-            val keep = photos.mapTo(hashSetOf()) { it.id }
-            // 기록과 사진 순서를 함께 저장한 뒤, 더 이상 연결되지 않은 파일을 지운다.
-            val removed = database.withTransaction {
-                if (id == null) {
-                    dao.insert(JournalEntry(entryId, date, title.trim(), body, now, now))
-                } else {
-                    check(dao.update(entryId, date, title.trim(), body, now) == 1)
-                }
-                val previous = dao.photosForEntry(entryId)
-                dao.deletePhotos(entryId)
-                dao.insertPhotos(photos.mapIndexed { index, photo -> JournalPhoto(photo, entryId, index) })
-                previous.filterNot { it.file.id in keep }
+            val revision = JournalRevision(
+                UUID.randomUUID().toString(), entryId, parent?.id,
+                JournalEntry(entryId, date, title.trim(), body, parent?.entry?.createdAt ?: now, now),
+                attachments,
+            )
+            database.withTransaction {
+                storeRevision(revision, uploaded = false)
+                project(entryId)
             }
-            removed.forEach { storage.delete(it.file.relativePath) }
         }
-
-    suspend fun delete(id: String) = withPhotoStorage {
-        val photos = database.withTransaction {
-            val attached = dao.photosForEntry(id)
-            dao.delete(id)
-            attached
-        }
-        photos.forEach { storage.delete(it.file.relativePath) }
+        scheduleSync()
     }
 
-    private suspend fun <T> withPhotoStorage(operation: suspend () -> T): T = withContext(Dispatchers.IO) {
-        photoWrites.withLock {
-            // 저장 전 앱이 종료됐거나 삭제 직후 중단된 경우 남은 파일을 다음 실행에서 정리한다.
-            if (!cleanedAtStartup) {
-                storage.removeUnreferenced(dao.photoPaths().toSet())
-                cleanedAtStartup = true
+    suspend fun delete(id: String, original: EntryWithPhotos? = null) {
+        withPhotoStorage {
+            val parent = baseRevision(id, original)
+            val revision = JournalRevision(
+                UUID.randomUUID().toString(), parent.entryId, parent.id, null, emptyList(),
+                deletesPrimary = id == parent.entryId,
+            )
+            database.withTransaction {
+                storeRevision(revision, uploaded = false)
+                project(parent.entryId)
             }
-            operation()
         }
+        scheduleSync()
+    }
+
+    internal suspend fun seedLegacy() = withPhotoStorage {
+        for (entry in syncDao.legacyEntries()) seed(entry)
+    }
+
+    internal suspend fun importRevisions(revisions: List<JournalRevision>, checkAccount: () -> Unit) =
+        withPhotoStorage {
+            database.withTransaction {
+                checkAccount()
+                for (revision in revisions) storeRevision(revision, uploaded = true)
+                for (id in revisions.map { it.entryId }.distinct()) project(id)
+            }
+        }
+
+    private suspend fun baseRevision(displayId: String, original: EntryWithPhotos?): JournalRevision {
+        val projection = original?.sync ?: syncDao.projection(displayId)
+        if (projection == null) {
+            return seed(checkNotNull(syncDao.entry(displayId)))
+        }
+        val expected = if (original != null && original.sync == null) {
+            legacyRevision(original.entry, original.photos).id
+        } else {
+            projection.revisionId
+        }
+        val row = syncDao.history(projection.entryId).single { it.id == expected }
+        return JournalRevision.decode(row.payload)
+    }
+
+    private suspend fun seed(entry: JournalEntry): JournalRevision {
+        val revision = legacyRevision(entry, dao.photosForEntry(entry.id))
+        database.withTransaction {
+            storeRevision(revision, uploaded = false)
+            project(entry.id)
+        }
+        return revision
+    }
+
+    private fun legacyRevision(entry: JournalEntry, photos: List<JournalPhoto>): JournalRevision {
+        val baseline = JournalRevision(entry.id, entry.id, null, entry, photos.map { revisionPhoto(it.file) })
+        return baseline.copy(id = stableUuid("legacy:${baseline.encode()}"))
+    }
+
+    private suspend fun storeRevision(revision: JournalRevision, uploaded: Boolean) {
+        val row = SyncRevisionRow(revision.id, revision.entryId, revision.encode(), uploaded)
+        if (syncDao.insert(row) == -1L) {
+            val existing = syncDao.history(revision.entryId).single { it.id == revision.id }
+            check(JournalRevision.decode(existing.payload) == revision)
+            if (uploaded) syncDao.uploaded(revision.id)
+        }
+    }
+
+    private suspend fun project(entryId: String) {
+        val history = syncDao.history(entryId).map { JournalRevision.decode(it.payload) }
+        val displays = resolveRevisions(history)
+        syncDao.hideProjections(entryId)
+        for (display in displays) {
+            val revision = display.revision
+            val displayId = display.entryId
+            dao.upsert(checkNotNull(revision.entry).copy(id = displayId))
+            dao.deletePhotos(displayId)
+            dao.insertPhotos(revision.photos.mapIndexed { index, photo ->
+                val id = if (display.conflict) stableUuid("photo:$displayId:${photo.id}") else photo.id
+                JournalPhoto(PhotoFile(id, photoPath(photo.id)), displayId, index)
+            })
+            syncDao.project(SyncProjection(displayId, entryId, revision.id, visible = true, display.conflict))
+        }
+    }
+
+    private fun revisionPhoto(photo: PhotoFile): RevisionPhoto {
+        val id = checkedUuid(photo.relativePath.substringAfterLast('/'))
+        require(photo.relativePath == photoPath(id))
+        return RevisionPhoto(id, fileHash(photoFile(id), "SHA-256"))
+    }
+
+    internal fun photoFile(id: String): File = File(filesDir, photoPath(id))
+
+    internal fun verifyPhoto(photo: RevisionPhoto, file: File): Boolean =
+        file.isFile && fileHash(file, "SHA-256") == photo.sha256
+
+    internal suspend fun installPhoto(photo: RevisionPhoto, temporary: File) = withPhotoStorage {
+        val target = photoFile(photo.id)
+        if (!target.exists()) {
+            val directory = checkNotNull(target.parentFile)
+            if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Photo directory unavailable")
+            // 같은 내부 볼륨에서 완전히 받은 파일만 이름을 바꿔 설치한다.
+            if (!temporary.renameTo(target)) throw IOException("Cannot install photo")
+        }
+        check(verifyPhoto(photo, target))
+    }
+
+    private fun photoPath(id: String) = "journal_photos/${checkedUuid(id)}"
+
+    private suspend fun <T> withPhotoStorage(operation: suspend () -> T): T = withContext(Dispatchers.IO) {
+        photoWrites.withLock { operation() }
     }
 }

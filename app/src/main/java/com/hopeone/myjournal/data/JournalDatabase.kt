@@ -11,12 +11,30 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.Instant
 import java.time.LocalDate
 
-@Database(entities = [JournalEntry::class, JournalPhoto::class], version = 2, exportSchema = true)
+@Database(
+    entities = [
+        JournalEntry::class, JournalPhoto::class, SyncRevisionRow::class, SyncProjection::class,
+        SyncUploadId::class, SyncAccount::class,
+    ],
+    version = 3,
+    exportSchema = true,
+)
 @TypeConverters(JournalDateConverters::class)
 abstract class JournalDatabase : RoomDatabase() {
     abstract fun journalDao(): JournalDao
+    internal abstract fun syncDao(): JournalSyncDao
 
     companion object {
+        internal val migration2To3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_revisions (id TEXT NOT NULL PRIMARY KEY, entryId TEXT NOT NULL, payload TEXT NOT NULL, uploaded INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_revisions_entryId ON sync_revisions(entryId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_projection (displayId TEXT NOT NULL PRIMARY KEY, entryId TEXT NOT NULL, revisionId TEXT NOT NULL, visible INTEGER NOT NULL, conflict INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_projection_entryId ON sync_projection(entryId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_upload_ids (name TEXT NOT NULL PRIMARY KEY, driveId TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_account (slot INTEGER NOT NULL PRIMARY KEY, accountKey TEXT NOT NULL)")
+            }
+        }
         // 버전 1의 기록 테이블은 건드리지 않고 첨부 사진 테이블만 추가한다.
         internal val migration1To2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -40,7 +58,7 @@ abstract class JournalDatabase : RoomDatabase() {
 
         fun create(context: Context): JournalDatabase =
             Room.databaseBuilder(context.applicationContext, JournalDatabase::class.java, "journal.db")
-                .addMigrations(migration1To2)
+                .addMigrations(migration1To2, migration2To3)
                 .build()
     }
 }

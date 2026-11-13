@@ -50,13 +50,6 @@ internal class JournalPhotoStorage(context: Context) {
         if (!file.delete() && file.exists()) Log.w("JournalPhotoStorage", "Photo cleanup deferred")
     }
 
-    fun removeUnreferenced(keptPaths: Set<String>) {
-        directory.list()?.forEach { name ->
-            val path = "journal_photos/$name"
-            if (path !in keptPaths) delete(path)
-        }
-    }
-
     private companion object {
         val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
     }

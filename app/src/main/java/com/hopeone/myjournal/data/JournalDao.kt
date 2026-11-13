@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +16,7 @@ interface JournalDao {
     @Query(
         """
         SELECT * FROM journal_entries
+        WHERE id NOT IN (SELECT displayId FROM sync_projection WHERE visible = 0)
         ORDER BY date DESC, createdAt DESC, id ASC
         """
     )
@@ -34,6 +36,9 @@ interface JournalDao {
 
     @Insert
     suspend fun insert(entry: JournalEntry)
+
+    @Upsert
+    suspend fun upsert(entry: JournalEntry)
 
     // 작성일을 옮기거나 본문을 수정해도 원래 ID와 생성 시각은 유지한다.
     @Query(

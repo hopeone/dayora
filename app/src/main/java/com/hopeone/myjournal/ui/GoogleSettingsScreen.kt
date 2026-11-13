@@ -30,17 +30,23 @@ import com.hopeone.myjournal.R
 import com.hopeone.myjournal.google.ConnectionMessage
 import com.hopeone.myjournal.google.ConnectionStatus
 import com.hopeone.myjournal.google.GoogleConnectionState
+import com.hopeone.myjournal.sync.SyncOutcome
+import com.hopeone.myjournal.sync.SyncStatus
+import java.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GoogleSettingsScreen(
     state: GoogleConnectionState,
+    sync: SyncStatus,
     onBack: () -> Unit,
     onConnect: () -> Unit,
     onTest: () -> Unit,
     onDisconnect: () -> Unit,
+    onSync: () -> Unit,
 ) {
     var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
+    var confirmSync by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -91,8 +97,45 @@ internal fun GoogleSettingsScreen(
                 TextButton(enabled = !state.busy, onClick = { confirmDisconnect = true }) {
                     Text(stringResource(R.string.google_disconnect))
                 }
+                Text(stringResource(R.string.sync_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(when {
+                    !sync.enabled -> R.string.sync_off
+                    sync.running -> R.string.sync_running
+                    sync.outcome == SyncOutcome.DifferentAccount -> R.string.sync_other_account
+                    sync.outcome == SyncOutcome.Permission -> R.string.sync_permission
+                    sync.outcome == SyncOutcome.Retrying -> R.string.sync_retrying
+                    sync.queued -> R.string.sync_queued
+                    sync.outcome == SyncOutcome.Success -> R.string.sync_success
+                    sync.outcome == SyncOutcome.Failed -> R.string.sync_failed
+                    else -> R.string.sync_queued
+                }))
+                if (sync.lastSuccess != 0L) {
+                    Text(stringResource(R.string.sync_last_success, formatTimestamp(Instant.ofEpochMilli(sync.lastSuccess))))
+                }
+                Button(enabled = !state.busy && !sync.running, onClick = {
+                    if (sync.enabled) onSync() else confirmSync = true
+                }) {
+                    Text(stringResource(if (sync.enabled) R.string.sync_now else R.string.sync_start))
+                }
             }
         }
+    }
+
+    if (confirmSync) {
+        AlertDialog(
+            onDismissRequest = { confirmSync = false },
+            title = { Text(stringResource(R.string.sync_start)) },
+            text = { Text(stringResource(R.string.sync_start_description)) },
+            dismissButton = {
+                TextButton(onClick = { confirmSync = false }) { Text(stringResource(R.string.cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSync = false
+                    onSync()
+                }) { Text(stringResource(R.string.sync_start)) }
+            },
+        )
     }
 
     if (confirmDisconnect) {

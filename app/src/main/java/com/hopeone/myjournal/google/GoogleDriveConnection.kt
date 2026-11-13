@@ -73,6 +73,15 @@ internal class GoogleDriveConnection(private val context: Context) {
     fun authorizationResult(data: Intent): AuthorizationResult =
         authorization.getAuthorizationResultFromIntent(data)
 
+    suspend fun syncToken(email: String): String? {
+        val result = authorize(email)
+        return if (!result.hasResolution() && APP_DATA_SCOPE in result.grantedScopes.orEmpty()) {
+            result.accessToken?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    }
+
     suspend fun clearToken(token: String) {
         authorization.clearToken(ClearTokenRequest.builder().setToken(token).build()).await()
     }

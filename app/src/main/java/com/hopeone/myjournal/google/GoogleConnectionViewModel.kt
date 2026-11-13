@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
+import com.hopeone.myjournal.sync.JournalSyncSchedule
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,16 @@ internal data class GoogleConnectionState(
     val consent: PendingIntent? = null,
 )
 
-internal class GoogleConnectionViewModel(context: Context, private val webClientId: String) : ViewModel() {
+internal class GoogleConnectionViewModel(
+    context: Context,
+    private val webClientId: String,
+    private val sync: JournalSyncSchedule,
+) : ViewModel() {
+    val syncState = sync.states
+    val initialSyncState get() = sync.readStatus()
+    fun syncNow() {
+        if (_state.value.email != null && !_state.value.busy) sync.start()
+    }
     private val connection = GoogleDriveConnection(context.applicationContext)
     private val savedEmail = connection.savedEmail
     private val _state = MutableStateFlow(
@@ -68,6 +78,7 @@ internal class GoogleConnectionViewModel(context: Context, private val webClient
         val email = _state.value.email ?: return
         runOperation(error = ConnectionMessage.DisconnectFailed, invalidateStatus = false) {
             connection.revokeAccess(email)
+            sync.stop()
             connection.forgetAccount()
             _state.value = GoogleConnectionState(busy = true)
             try {
@@ -134,6 +145,7 @@ internal class GoogleConnectionViewModel(context: Context, private val webClient
         when (connection.probe(token)) {
             in 200..299 -> {
                 _state.value = _state.value.copy(status = ConnectionStatus.Verified)
+                sync.onDriveVerified()
                 finish()
             }
             401 -> {

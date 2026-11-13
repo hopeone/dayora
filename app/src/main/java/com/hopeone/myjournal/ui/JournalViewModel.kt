@@ -180,7 +180,10 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
         val editor = _entryUi.value.screen as? EntryScreen.Editor ?: return
         if (!editor.canSave) return
         writeEntry(EntryError.Save) {
-            repository.save(editor.original?.entry?.id, editor.date, editor.title, editor.body, editor.photos)
+            repository.save(
+                editor.original?.entry?.id, editor.date, editor.title, editor.body, editor.photos,
+                editor.original,
+            )
             // 작성일을 옮긴 경우에도 저장한 기록이 있는 날짜로 돌아간다.
             selectDate(editor.date)
             EntryScreen.Timeline
@@ -190,7 +193,7 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
     fun deleteEntry() {
         val detail = _entryUi.value.screen as? EntryScreen.Detail ?: return
         writeEntry(EntryError.Delete) {
-            repository.delete(detail.record.entry.id)
+            repository.delete(detail.record.entry.id, detail.record)
             EntryScreen.Timeline
         }
     }

@@ -32,4 +32,6 @@ data class EntryWithPhotos(
     @Embedded val entry: JournalEntry,
     @Relation(parentColumn = "id", entityColumn = "entryId")
     val photos: List<JournalPhoto>,
+    @Relation(parentColumn = "id", entityColumn = "displayId")
+    val sync: SyncProjection? = null,
 )
