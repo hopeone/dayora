@@ -1,0 +1,35 @@
+package com.hopeone.myjournal.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface JournalDao {
+    // 전체 기록을 작성일 최신순으로 읽고, 같은 날은 최근에 생성한 기록을 먼저 표시한다.
+    @Query(
+        """
+        SELECT * FROM journal_entries
+        ORDER BY date DESC, createdAt DESC, id ASC
+        """
+    )
+    fun observeEntries(): Flow<List<JournalEntry>>
+
+    @Insert
+    suspend fun insert(entry: JournalEntry)
+
+    // 작성일을 옮기거나 본문을 수정해도 원래 ID와 생성 시각은 유지한다.
+    @Query(
+        """
+        UPDATE journal_entries SET date = :date, title = :title, body = :body, updatedAt = :updatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun update(id: String, date: LocalDate, title: String, body: String, updatedAt: Instant): Int
+
+    @Query("DELETE FROM journal_entries WHERE id = :id")
+    suspend fun delete(id: String)
+}

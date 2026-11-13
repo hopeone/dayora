@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">MyJournal</string>
+    <string name="add_entry">New entry</string>
+    <string name="edit_entry">Edit entry</string>
+    <string name="entry_details">Entry</string>
+    <string name="previous_month">Previous month</string>
+    <string name="next_month">Next month</string>
+    <string name="date_has_entries">%1$s, has entries</string>
+    <string name="all_entries">All entries</string>
+    <string name="empty_timeline">No entries yet.</string>
+    <string name="untitled_entry">Untitled</string>
+    <string name="load_error">Couldn’t load entries.</string>
+    <string name="retry">Try again</string>
+    <string name="entry_date">Date</string>
+    <string name="select_date">Select</string>
+    <string name="optional_title">Title (optional)</string>
+    <string name="body">Body</string>
+    <string name="save">Save</string>
+    <string name="edit">Edit</string>
+    <string name="delete">Delete</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete_title">Delete entry?</string>
+    <string name="delete_message">This entry will be permanently deleted.</string>
+    <string name="save_error">Couldn’t save the entry. Try again.</string>
+    <string name="delete_error">Couldn’t delete the entry. Try again.</string>
+    <string name="created_at">Created %1$s</string>
+    <string name="updated_at">Edited %1$s</string>
+    <plurals name="entry_count">
+        <item quantity="one">%1$d entry</item>
+        <item quantity="other">%1$d entries</item>
+    </plurals>
+</resources>
