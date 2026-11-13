@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MyJournal</string>
+    <string name="app_name">티모라</string>
     <string name="add_entry">New entry</string>
     <string name="edit_entry">Edit entry</string>
     <string name="entry_details">Entry</string>
@@ -24,13 +24,13 @@
     <string name="sync_last_success">Last successful sync: %1$s</string>
     <string name="sync_start">Start sync</string>
     <string name="sync_now">Sync now</string>
-    <string name="sync_start_description">Merge this device’s journal and original photos with this Google account’s MyJournal data. Automatic sync will use this account.</string>
+    <string name="sync_start_description">Merge this device’s journal and original photos with this Google account’s 티모라 data. Automatic sync will use this account.</string>
     <string name="sync_conflict">Sync conflict copy</string>
     <string name="google_connect">Connect Google account</string>
     <string name="google_test">Test Drive connection</string>
     <string name="google_disconnect">Disconnect account</string>
     <string name="google_disconnect_title">Disconnect Google account?</string>
-    <string name="google_disconnect_description">MyJournal will revoke its Drive permission. Your journal entries and photos will stay on this device.</string>
+    <string name="google_disconnect_description">티모라 will revoke its Drive permission. Your journal entries and photos will stay on this device.</string>
     <string name="google_working">Checking Google connection…</string>
     <string name="google_not_connected">No Google account connected.</string>
     <string name="google_unverified">Account saved. Drive access has yet to be verified.</string>
