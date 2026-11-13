@@ -1,0 +1,4 @@
+<resources>
+    <!-- 같은 Google Cloud 프로젝트의 공개 웹 OAuth 클라이언트 ID -->
+    <string name="google_web_client_id" translatable="false">177449115057-qcq1uscb6d0v2hjt5dt0kud1vk1s7nf0.apps.googleusercontent.com</string>
+</resources>

@@ -73,6 +73,7 @@ fun TimelineScreen(
     onRetry: () -> Unit,
     onAdd: () -> Unit,
     onOpen: (EntryWithPhotos) -> Unit,
+    onSettings: () -> Unit,
 ) {
     val addLabel = stringResource(R.string.add_entry)
     Scaffold(
@@ -84,6 +85,7 @@ fun TimelineScreen(
                     actions = {
                         if (searchQuery == null) {
                             TextButton(onClick = onSearch) { Text(stringResource(R.string.search)) }
+                            TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
                         } else {
                             TextButton(onClick = onCloseSearch) { Text(stringResource(R.string.close)) }
                         }

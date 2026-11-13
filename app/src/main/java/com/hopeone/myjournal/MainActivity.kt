@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hopeone.myjournal.ui.JournalApp
+import com.hopeone.myjournal.google.GoogleConnectionViewModel
 import com.hopeone.myjournal.ui.JournalViewModel
 import com.hopeone.myjournal.ui.theme.MyjournalTheme
 
@@ -18,13 +19,18 @@ class MainActivity : ComponentActivity() {
             initializer { JournalViewModel((application as JournalApplication).repository) }
         }
     }
+    private val googleConnectionViewModel by viewModels<GoogleConnectionViewModel> {
+        viewModelFactory {
+            initializer { GoogleConnectionViewModel(application, getString(R.string.google_web_client_id)) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             MyjournalTheme {
-                JournalApp(journalViewModel)
+                JournalApp(journalViewModel, googleConnectionViewModel, this)
             }
         }
     }

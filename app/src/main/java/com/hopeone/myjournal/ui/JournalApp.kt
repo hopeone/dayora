@@ -1,14 +1,55 @@
 package com.hopeone.myjournal.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hopeone.myjournal.google.GoogleConnectionViewModel
 
 @Composable
-fun JournalApp(viewModel: JournalViewModel) {
+internal fun JournalApp(
+    viewModel: JournalViewModel,
+    googleViewModel: GoogleConnectionViewModel,
+    activity: Activity,
+) {
     val ui by viewModel.entryUi.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    if (settingsOpen) {
+        val google by googleViewModel.state.collectAsStateWithLifecycle()
+        val contract = remember { ActivityResultContracts.StartIntentSenderForResult() }
+        val launcher = rememberLauncherForActivityResult(contract) {
+            googleViewModel.consentResult(it.resultCode, it.data)
+        }
+        LaunchedEffect(google.consent) {
+            google.consent?.let { pending ->
+                googleViewModel.consumeConsent()
+                try {
+                    launcher.launch(IntentSenderRequest.Builder(pending).build())
+                } catch (_: RuntimeException) {
+                    googleViewModel.consentLaunchFailed()
+                }
+            }
+        }
+        BackHandler { if (!google.busy) settingsOpen = false }
+        GoogleSettingsScreen(
+            state = google,
+            onBack = { settingsOpen = false },
+            onConnect = { googleViewModel.connect(activity) },
+            onTest = googleViewModel::testConnection,
+            onDisconnect = googleViewModel::disconnect,
+        )
+        return
+    }
     BackHandler(enabled = ui.screen != EntryScreen.Timeline || searchQuery != null) {
         if (ui.screen == EntryScreen.Timeline) viewModel.closeSearch() else viewModel.goBack()
     }
@@ -30,6 +71,7 @@ fun JournalApp(viewModel: JournalViewModel) {
                 onRetry = viewModel::retryTimeline,
                 onAdd = viewModel::createEntry,
                 onOpen = viewModel::openEntry,
+                onSettings = { settingsOpen = true },
             )
         }
         is EntryScreen.Detail -> DetailScreen(
