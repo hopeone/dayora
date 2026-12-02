@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+}
+
+// Vocora와 같은 방식으로 Git에서 제외한 로컬 파일에서 릴리스 서명 정보를 읽는다.
+val releaseSigningProperties = providers.fileContents(
+    rootProject.layout.projectDirectory.file("keystore.properties")
+).asText.orNull?.let { contents ->
+    Properties().apply { load(contents.reader()) }
 }
 
 android {
@@ -14,14 +23,36 @@ android {
         applicationId = "com.hopeone.myjournal"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // 배포할 때는 설치된 앱보다 큰 값으로 올린다. 기존 로컬 릴리스 APK는 2였다.
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // 비밀번호를 입력하기 전에도 Gradle 동기화와 미서명 빌드를 실행할 수 있다.
+    val localReleaseSigning = releaseSigningProperties?.let { properties ->
+        val storePath = properties.getProperty("storeFile")
+        val alias = properties.getProperty("keyAlias")
+        val storeSecret = properties.getProperty("storePassword")
+        val keySecret = properties.getProperty("keyPassword")
+        if (storePath.isNullOrBlank() || alias.isNullOrBlank() ||
+            storeSecret.isNullOrBlank() || keySecret.isNullOrBlank()
+        ) {
+            null
+        } else {
+            signingConfigs.create("release") {
+                storeFile = rootProject.file(storePath)
+                storePassword = storeSecret
+                keyAlias = alias
+                keyPassword = keySecret
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = localReleaseSigning
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -34,6 +65,20 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+// 서명된 릴리스 APK만 GitHub에 올릴 이름으로 복사한다.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        tasks.register<Sync>("prepareReleaseApk") {
+            from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK)) {
+                include("*.apk")
+                exclude("*-unsigned.apk")
+                rename { "dayora.apk" }
+            }
+            into(layout.buildDirectory.dir("outputs/distribution"))
+        }
     }
 }
 

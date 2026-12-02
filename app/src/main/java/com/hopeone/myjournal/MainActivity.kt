@@ -11,7 +11,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hopeone.myjournal.ui.JournalApp
 import com.hopeone.myjournal.google.GoogleConnectionViewModel
 import com.hopeone.myjournal.ui.JournalViewModel
-import com.hopeone.myjournal.ui.theme.MyjournalTheme
+import com.hopeone.myjournal.ui.theme.DayoraTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyjournalTheme {
+            DayoraTheme {
                 JournalApp(journalViewModel, googleConnectionViewModel, this)
             }
         }

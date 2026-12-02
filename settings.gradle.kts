@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MyJournal"
+rootProject.name = "dayora"
 include(":app")
  
