@@ -25,13 +25,13 @@
     <string name="sync_last_success">마지막 동기화 성공 시간 %1$s</string>
     <string name="sync_start">동기화 시작</string>
     <string name="sync_now">지금 동기화</string>
-    <string name="sync_start_description">이 기기의 기록과 원본 사진을 이 Google 계정의 데이도라 데이터와 병합합니다. 이후 이 계정으로 자동 동기화합니다.</string>
+    <string name="sync_start_description">이 기기의 기록과 원본 사진을 이 Google 계정의 데이오라 데이터와 병합합니다. 이후 이 계정으로 자동 동기화합니다.</string>
     <string name="sync_conflict">동기화 충돌 사본</string>
     <string name="google_connect">Google 계정 연결</string>
     <string name="google_test">Drive 연결 테스트</string>
     <string name="google_disconnect">계정 연결 해제</string>
     <string name="google_disconnect_title">Google 계정 연결을 해제할까요?</string>
-    <string name="google_disconnect_description">데이도라의 Drive 접근 권한을 철회합니다. 기록과 사진은 이 기기에 보관됩니다.</string>
+    <string name="google_disconnect_description">데이오라의 Drive 접근 권한을 철회합니다. 기록과 사진은 이 기기에 보관됩니다.</string>
     <string name="google_working">Google 연결을 확인하는 중…</string>
     <string name="google_not_connected">연결된 Google 계정이 없습니다.</string>
     <string name="google_unverified">계정이 저장되어 있습니다. Drive 접근 확인이 필요합니다.</string>
