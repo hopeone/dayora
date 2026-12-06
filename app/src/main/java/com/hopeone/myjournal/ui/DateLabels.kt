@@ -33,3 +33,10 @@ internal fun formatTimestamp(instant: Instant): String {
     val label = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
     return "$label ${formatTime(instant)}"
 }
+
+// 목록 카드에서는 날짜 제목 아래에 현지 시간대와 오전·오후를 표시한다.
+internal fun formatEntryTime(instant: Instant): String {
+    val locale = Locale.getDefault()
+    val pattern = DateFormat.getBestDateTimePattern(locale, "ahm")
+    return DateTimeFormatter.ofPattern(pattern, locale).withZone(ZoneId.systemDefault()).format(instant)
+}

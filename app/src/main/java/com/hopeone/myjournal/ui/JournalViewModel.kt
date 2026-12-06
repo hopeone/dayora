@@ -45,6 +45,7 @@ sealed interface EntryScreen {
         val title: String = "",
         val body: String = "",
         val photos: List<PhotoFile> = emptyList(),
+        val quickEntry: QuickEntry = QuickEntry.Text,
     ) : EntryScreen {
         val canSave: Boolean get() = title.isNotBlank() || body.isNotBlank() || photos.isNotEmpty()
     }
@@ -55,6 +56,8 @@ data class EntryUiState(
     val busy: Boolean = false,
     val error: EntryError? = null,
 )
+
+enum class QuickEntry { Text, Camera, Gallery }
 
 enum class EntryError { Save, Delete, ImportPhotos }
 
@@ -72,6 +75,9 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
     private val reload = MutableStateFlow(0)
     private val _searchQuery = MutableStateFlow<String?>(null)
     val searchQuery = _searchQuery.asStateFlow()
+    val photosOnly = MutableStateFlow(false)
+    val selectedDayOnly = MutableStateFlow(false)
+    private var explicitlySelectedDate: LocalDate? = null
     private val _entryUi = MutableStateFlow(EntryUiState())
     val entryUi = _entryUi.asStateFlow()
 
@@ -83,12 +89,13 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
             .catch { emit(Records(loading = false, failed = true)) }
     }
 
-    val timeline = combine(records, searchQuery) { result, input ->
+    val timeline = combine(records, searchQuery, photosOnly, selectedDayOnly, selection) { result, input, photos, selectedOnly, calendar ->
         val query = input.orEmpty().trim()
-        // 검색은 전체 기록의 제목과 본문에만 적용하고 달력의 점 표시는 유지한다.
-        val visible = if (query.isEmpty()) result.entries else result.entries.filter {
-            it.entry.title.contains(query, ignoreCase = true) ||
-                it.entry.body.contains(query, ignoreCase = true)
+        // 날짜 제한은 기본 목록에만 적용하고, 검색에서는 제목·본문과 첨부 사진 조건을 함께 적용한다.
+        val visible = result.entries.filter {
+            if (input == null) !selectedOnly || it.entry.date == calendar.date
+            else (!photos || it.photos.isNotEmpty()) &&
+                (it.entry.title.contains(query, ignoreCase = true) || it.entry.body.contains(query, ignoreCase = true))
         }
         TimelineState(
             entriesByDate = visible.groupBy { it.entry.date },
@@ -100,23 +107,31 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TimelineState())
 
     fun openSearch() { _searchQuery.value = "" }
-    fun closeSearch() { _searchQuery.value = null }
+    fun closeSearch() { _searchQuery.value = null; photosOnly.value = false }
     fun search(query: String) { _searchQuery.value = query }
 
     fun selectDate(date: LocalDate) {
+        explicitlySelectedDate = date
         selection.value = CalendarSelection(date)
     }
 
     fun followVisibleDate(date: LocalDate) {
-        if (selection.value.month != YearMonth.from(date)) selectDate(date)
+        if (!selectedDayOnly.value && selection.value.month != YearMonth.from(date)) {
+            selection.value = selection.value.copy(month = YearMonth.from(date))
+        }
     }
 
     fun retryTimeline() {
         reload.value += 1
     }
 
-    fun createEntry() {
-        _entryUi.value = EntryUiState(EntryScreen.Editor(null, selection.value.date))
+    fun moveCalendar(date: LocalDate) {
+        if (selectedDayOnly.value) selectDate(date)
+        else selection.value = selection.value.copy(month = YearMonth.from(date))
+    }
+
+    fun createEntry(source: QuickEntry = QuickEntry.Text) {
+        _entryUi.value = EntryUiState(EntryScreen.Editor(null, explicitlySelectedDate ?: LocalDate.now(), quickEntry = source))
     }
 
     fun openEntry(record: EntryWithPhotos) {
@@ -135,12 +150,16 @@ class JournalViewModel(private val repository: JournalRepository) : ViewModel() 
     fun changeTitle(title: String) = updateEditor { copy(title = title) }
     fun changeBody(body: String) = updateEditor { copy(body = body) }
 
-    fun addPhotos(uris: List<Uri>) {
+    fun addPhotos(uris: List<Uri>, cameraFile: java.io.File? = null) {
         if (uris.isEmpty()) return
         val editor = _entryUi.value.screen as? EntryScreen.Editor ?: return
         writeEntry(EntryError.ImportPhotos) {
-            val imported = repository.importPhotos(uris)
-            editor.copy(photos = editor.photos + imported)
+            try {
+                val imported = repository.importPhotos(uris)
+                editor.copy(photos = editor.photos + imported)
+            } finally {
+                cameraFile?.delete()
+            }
         }
     }
 

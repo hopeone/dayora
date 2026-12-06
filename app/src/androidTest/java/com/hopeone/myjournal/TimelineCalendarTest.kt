@@ -10,8 +10,14 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import com.hopeone.myjournal.google.GoogleConnectionState
+import com.hopeone.myjournal.ui.GoogleSettingsScreen
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.test.platform.app.InstrumentationRegistry
+import com.hopeone.myjournal.ui.QuickEntry
 import androidx.compose.ui.test.swipeUp
 import com.hopeone.myjournal.data.EntryWithPhotos
 import com.hopeone.myjournal.data.JournalEntry
@@ -20,7 +26,7 @@ import com.hopeone.myjournal.ui.TimelineScreen
 import com.hopeone.myjournal.ui.TimelineState
 import com.hopeone.myjournal.ui.formatDate
 import com.hopeone.myjournal.ui.formatMonth
-import com.hopeone.myjournal.ui.theme.MyjournalTheme
+import com.hopeone.myjournal.ui.theme.DayoraTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -30,6 +36,33 @@ import org.junit.Test
 
 class TimelineCalendarTest {
     @get:Rule val compose = createComposeRule()
+
+    private fun wording(id: Int, vararg values: Any): String =
+        InstrumentationRegistry.getInstrumentation().targetContext.getString(id, *values)
+
+    @Test
+    fun displaysCurrentVersionAndChecksPublishedRelease() {
+        compose.setContent {
+            DayoraTheme {
+                GoogleSettingsScreen(
+                    state = GoogleConnectionState(), deviceName = "Test phone",
+                    onRenameDevice = {}, onBack = {}, onConnect = {}, onTest = {}, onDisconnect = {},
+                    onResetAuthentication = {}, onBackup = {}, onShowBackups = {}, onCloseBackups = {},
+                    onRestore = {},
+                )
+            }
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val version = com.hopeone.myjournal.ui.ReleaseUpdates.installedVersion(context)
+        compose.onNodeWithText(wording(R.string.current_version, version)).assertIsDisplayed()
+        compose.onNodeWithText(wording(R.string.check_update)).performClick()
+        val current = wording(R.string.version_current)
+        val available = wording(R.string.update_available, "").substringBefore("  ").trim()
+        compose.waitUntil(timeoutMillis = 20_000) {
+            compose.onAllNodesWithText(current).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText(available, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     @Test
     fun calendarJumpsWithoutMovingForEmptyDatesAndFollowsUserScroll() {
@@ -47,10 +80,11 @@ class TimelineCalendarTest {
                 )
             }
         }
+        var requestedSource: QuickEntry? = null
         compose.setContent {
             var selection by remember { mutableStateOf(CalendarSelection(march)) }
             var expanded by remember { mutableStateOf(true) }
-            MyjournalTheme {
+            DayoraTheme {
                 TimelineScreen(
                     selection, TimelineState(entriesByDate = groups, markedDates = groups.keys, entryCount = 24, loading = false),
                     listState = rememberLazyListState(),
@@ -59,31 +93,38 @@ class TimelineCalendarTest {
                     searchQuery = null, onSearch = {}, onCloseSearch = {}, onQueryChange = {},
                     onSelectDate = { selection = CalendarSelection(it) },
                     onVisibleDate = { if (selection.month != YearMonth.from(it)) selection = CalendarSelection(it) },
-                    onRetry = {}, onAdd = {}, onOpen = {}, onSettings = {},
+                    onMoveCalendar = { selection = CalendarSelection(it) },
+                    photosOnly = false, onPhotosOnly = {},
+                    selectedDayOnly = false, onSelectedDayOnly = {},
+                    onRetry = {}, onAdd = { requestedSource = it }, onOpen = {}, onSettings = {},
                 )
             }
         }
-        compose.onNodeWithContentDescription("Previous month").performClick()
+        compose.onNodeWithContentDescription(wording(R.string.previous_month)).performClick()
         compose.onNodeWithText("FEBRUARY record 0").assertIsDisplayed()
         compose.onNodeWithContentDescription(formatDate(february.minusDays(1))).performClick().assertIsSelected()
         compose.onNodeWithText("FEBRUARY record 0").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Next month").performClick()
+        compose.onNodeWithContentDescription(wording(R.string.next_month)).performClick()
         compose.onNodeWithText("MARCH record 0").assertIsDisplayed()
-        compose.onNodeWithContentDescription("${formatDate(march)}, has entries").performClick()
+        compose.onNodeWithContentDescription(wording(R.string.date_has_entries, formatDate(march))).performClick()
         val list = compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction())
         val expandedHeight = list.fetchSemanticsNode().boundsInRoot.height
-        compose.onNodeWithContentDescription("Collapse calendar").performClick()
-        compose.onNodeWithContentDescription("Previous month").assertDoesNotExist()
+        compose.onNodeWithContentDescription(wording(R.string.collapse_calendar)).performClick()
+        compose.onNodeWithContentDescription(wording(R.string.previous_month)).assertDoesNotExist()
         compose.onNodeWithText("MARCH record 0").assertIsDisplayed()
         check(list.fetchSemanticsNode().boundsInRoot.height > expandedHeight)
-        compose.onNodeWithContentDescription("Expand calendar").performClick()
+        compose.onNodeWithContentDescription(wording(R.string.expand_calendar)).performClick()
         compose.onNodeWithText("MARCH record 0").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Collapse calendar").performClick()
         repeat(4) {
             list.performTouchInput { swipeUp(durationMillis = 250) }
         }
-        compose.onNodeWithContentDescription("Expand calendar").performClick()
+        compose.onNodeWithContentDescription(wording(R.string.expand_calendar)).performClick()
         compose.onNodeWithText(formatMonth(YearMonth.from(march))).assertDoesNotExist()
-        compose.onNodeWithContentDescription("Previous month").assertIsDisplayed()
+        compose.onNodeWithContentDescription(wording(R.string.previous_month)).assertIsDisplayed()
+        compose.onNodeWithText(wording(R.string.today)).performClick()
+        compose.onNodeWithText(formatMonth(YearMonth.now())).assertIsDisplayed()
+        compose.onNodeWithContentDescription(wording(R.string.add_entry)).performTouchInput { longClick() }
+        compose.onNodeWithText(wording(R.string.quick_gallery)).performClick()
+        compose.runOnIdle { check(requestedSource == QuickEntry.Gallery) }
     }
 }

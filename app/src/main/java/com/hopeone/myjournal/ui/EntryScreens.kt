@@ -37,6 +37,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,6 +171,7 @@ fun EditorScreen(
     onTitleChange: (String) -> Unit,
     onBodyChange: (String) -> Unit,
     onPhotosPicked: (List<Uri>) -> Unit,
+    onCameraPhoto: (Uri, File) -> Unit,
     onRemovePhoto: (PhotoFile) -> Unit,
     onSave: () -> Unit,
 ) {
@@ -176,6 +181,40 @@ fun EditorScreen(
         contract = remember { ActivityResultContracts.PickMultipleVisualMedia() },
         onResult = onPhotosPicked,
     )
+    val context = LocalContext.current
+    var quickActionStarted by rememberSaveable { mutableStateOf(false) }
+    var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraFailed by rememberSaveable { mutableStateOf(false) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val file = cameraPath?.let(::File)
+        cameraPath = null
+        if (file != null) {
+            if (saved && file.length() > 0) onCameraPhoto(Uri.fromFile(file), file)
+            else file.delete()
+        }
+    }
+    LaunchedEffect(editor.quickEntry) {
+        if (quickActionStarted) return@LaunchedEffect
+        quickActionStarted = true
+        when (editor.quickEntry) {
+            QuickEntry.Text -> Unit
+            QuickEntry.Gallery -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            QuickEntry.Camera -> {
+                // 카메라 원본은 캐시에 받고 기존 첨부 가져오기 경로로 복사한 후 정리한다.
+                try {
+                    val directory = File(context.cacheDir, "camera").apply { mkdirs() }
+                    val file = File.createTempFile("journal-", ".jpg", directory)
+                    cameraPath = file.path
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    camera.launch(uri)
+                } catch (_: Exception) {
+                    cameraPath?.let { File(it).delete() }
+                    cameraPath = null
+                    cameraFailed = true
+                }
+            }
+        }
+    }
     val heading = if (editor.original == null) R.string.add_entry else R.string.edit_entry
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -238,6 +277,7 @@ fun EditorScreen(
                         Text(stringResource(R.string.add_photos))
                     }
                     EntryOperationFeedback(busy, error)
+                    if (cameraFailed) Text(stringResource(R.string.camera_unavailable), color = MaterialTheme.colorScheme.error)
                 }
             }
             items(editor.photos, key = { it.id }) { photo ->

@@ -1,99 +1,123 @@
 package com.hopeone.myjournal.sync
 
 import com.hopeone.myjournal.data.JournalRepository
-import com.hopeone.myjournal.data.SyncAccount
-import com.hopeone.myjournal.data.SyncUploadId
 import java.io.File
-import java.io.IOException
+import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
+internal data class DriveBackup(
+    val remote: DriveObject?,
+    val deviceName: String?,
+    val createdAt: Instant,
+    val count: Int,
+    val legacy: List<JournalRevision> = emptyList(),
+)
+
+/** 이전 앱과 같은 revision/photo 객체를 쓰고, 새 백업의 범위만 별도 목록으로 저장한다. */
 internal class JournalSyncEngine(
     private val repository: JournalRepository,
     private val temporaryDirectory: File,
 ) {
-    private val dao = repository.syncDao
+    suspend fun backup(store: SyncStore, deviceName: String): DriveBackup = withContext(Dispatchers.IO) {
+        val revisions = repository.backupRevisions()
+        val remote = store.list().groupBy { it.name }.toMutableMap()
+        for (photo in revisions.flatMap { it.photos }.distinct()) {
+            val original = repository.photoFile(photo.id)
+            check(repository.verifyPhoto(photo, original))
+            ensureUploaded(store, remote, photoName(photo), original)
+        }
+        for (revision in revisions) {
+            withTemporaryFile { file ->
+                file.writeText(revision.encode())
+                ensureUploaded(store, remote, revisionName(revision.id), file)
+            }
+        }
+        val count = visibleCount(revisions)
+        val description = JSONObject().put("deviceName", deviceName).put("count", count).toString()
+        // 원본 사진과 변경 이력이 모두 저장된 뒤에만 복원 목록에 나타난다.
+        val completed = withTemporaryFile { file ->
+            file.writeText(JSONObject().put("format", 1).put("revisions", JSONArray(revisions.map { it.id })).toString())
+            store.upload(store.allocateId(), "mj1-backup-${UUID.randomUUID()}", file, description)
+        }
+        toBackup(completed)
+    }
 
-    suspend fun sync(store: SyncStore, accountKey: String, checkAccount: () -> Unit = {}) =
+    suspend fun backups(store: SyncStore): List<DriveBackup> = withContext(Dispatchers.IO) {
+        val remote = store.list().groupBy { it.name }
+        val snapshots = remote.filterKeys { it.startsWith("mj1-backup-") }.values.flatten().map(::toBackup)
+        // 이전 형식에는 기기 이름과 스냅샷 경계가 없어 변경 이력 전체를 하나의 복원 항목으로 제공한다.
+        val legacyFiles = remote.filterKeys { it.startsWith("mj1-revision-") }
+            .mapValues { (_, files) -> files.filter { it.description != "dayora-manual" } }
+            .filterValues { it.isNotEmpty() }
+        val legacy = if (legacyFiles.isNotEmpty()) {
+            val revisions = legacyFiles.keys.map { readRevision(store, remote, it.removePrefix("mj1-revision-")) }
+            val date = legacyFiles.values.flatten().maxOf { Instant.parse(it.createdTime) }
+            listOf(DriveBackup(null, null, date, visibleCount(revisions), revisions))
+        } else emptyList()
+        (snapshots + legacy).sortedByDescending { it.createdAt }
+    }
+
+    suspend fun restore(store: SyncStore, backup: DriveBackup, checkAccount: () -> Unit) =
         withContext(Dispatchers.IO) {
-            // 한 로컬 보관함을 다른 Google 계정으로 자동 전송하지 않는다.
-            dao.bind(SyncAccount(accountKey = accountKey))
-            if (dao.accountKey() != accountKey) throw DifferentSyncAccount()
-            checkAccount()
-            // 이전 프로세스가 남긴 전송 임시 파일만 정리한다.
-            temporaryDirectory.listFiles()?.filter { it.name.startsWith("drive-") && it.name.endsWith(".part") }
-                ?.forEach { it.delete() }
-            repository.seedLegacy()
-
-            val remote = store.list().groupBy { it.name }.toMutableMap()
-            val known = dao.revisionIds().toHashSet()
-            val incoming = mutableListOf<JournalRevision>()
-            for ((name, versions) in remote) {
-                if (!name.startsWith(REVISION_PREFIX)) continue
-                val id = checkedUuid(name.removePrefix(REVISION_PREFIX))
-                if (id in known) continue
-                check(versions.map { it.md5 }.distinct().size == 1)
-                val revision = withTemporaryFile { file ->
-                    store.download(versions.first(), file)
-                    JournalRevision.decode(file.readText()).also { check(it.id == id) }
+            val remote = store.list().groupBy { it.name }
+            val revisions = if (backup.remote == null) backup.legacy else {
+                val ids = withTemporaryFile { file ->
+                    store.download(backup.remote, file)
+                    val payload = JSONObject(file.readText())
+                    require(payload.getInt("format") == 1)
+                    val array = payload.getJSONArray("revisions")
+                    List(array.length()) { checkedUuid(array.getString(it)) }.also {
+                        require(it.distinct().size == it.size)
+                    }
                 }
-                incoming += revision
+                ids.map { readRevision(store, remote, it) }
             }
-
-            val available = known + incoming.map { it.id }
-            if (incoming.any { it.parent != null && it.parent !in available }) {
-                throw IOException("Drive revision history is incomplete")
-            }
-            for (photo in incoming.flatMap { it.photos }.distinct()) {
-                currentCoroutineContext().ensureActive()
+            require(visibleCount(revisions) == backup.count)
+            // 모든 사진을 검증한 뒤에만 Room 트랜잭션에서 기록을 반영한다.
+            for (photo in revisions.flatMap { it.photos }.distinct()) {
                 val destination = repository.photoFile(photo.id)
                 if (repository.verifyPhoto(photo, destination)) continue
-                check(!destination.exists()) // 일치하지 않는 원본은 덮어쓰지 않는다.
-                val source = remote[photoName(photo)]?.firstOrNull() ?: throw IOException("Missing Drive photo")
+                check(!destination.exists())
                 withTemporaryFile { file ->
-                    store.download(source, file)
+                    store.download(remote.getValue(photoName(photo)).first(), file)
                     check(repository.verifyPhoto(photo, file))
                     checkAccount()
                     repository.installPhoto(photo, file)
                 }
             }
-            repository.importRevisions(incoming, checkAccount)
+            repository.importRevisions(revisions, checkAccount, restoreVisible = true)
+        }
 
-            for (row in dao.pending()) {
-                currentCoroutineContext().ensureActive()
-                checkAccount()
-                val revision = JournalRevision.decode(row.payload)
-                for (photo in revision.photos) {
-                    val original = repository.photoFile(photo.id)
-                    check(repository.verifyPhoto(photo, original))
-                    ensureUploaded(store, remote, photoName(photo), original)
-                }
-                withTemporaryFile { file ->
-                    file.writeText(row.payload)
-                    ensureUploaded(store, remote, REVISION_PREFIX + revision.id, file)
-                }
-                // 사진과 변경 파일이 모두 서버에 반영되기 전까지 대기 상태를 유지한다.
-                dao.uploaded(row.id)
-            }
+    private fun visibleCount(revisions: List<JournalRevision>): Int =
+        revisions.groupBy { it.entryId }.values.sumOf { resolveRevisions(it).size }
+
+    private fun toBackup(file: DriveObject): DriveBackup {
+        val metadata = JSONObject(file.description)
+        return DriveBackup(file, metadata.getString("deviceName"), Instant.parse(file.createdTime), metadata.getInt("count"))
+    }
+
+    private suspend fun readRevision(store: SyncStore, remote: Map<String, List<DriveObject>>, id: String) =
+        withTemporaryFile { file ->
+            val copies = remote.getValue(revisionName(checkedUuid(id)))
+            check(copies.map { it.md5 }.distinct().size == 1)
+            store.download(copies.first(), file)
+            JournalRevision.decode(file.readText()).also { check(it.id == id) }
         }
 
     private suspend fun ensureUploaded(
         store: SyncStore, remote: MutableMap<String, List<DriveObject>>, name: String, file: File,
     ) {
         val existing = remote[name]
-        if (existing != null) {
-            val checksum = fileHash(file, "MD5")
-            check(existing.all { it.md5 == checksum })
-            return
-        }
-        if (dao.uploadId(name) == null) dao.reserve(SyncUploadId(name, store.allocateId()))
-        remote[name] = listOf(store.upload(checkNotNull(dao.uploadId(name)), name, file))
+        if (existing == null) remote[name] = listOf(store.upload(store.allocateId(), name, file, "dayora-manual"))
+        else check(existing.all { it.md5 == fileHash(file, "MD5") })
     }
 
     private suspend fun <T> withTemporaryFile(block: suspend (File) -> T): T {
-        if (!temporaryDirectory.isDirectory && !temporaryDirectory.mkdirs()) throw IOException("Sync directory unavailable")
+        check(temporaryDirectory.isDirectory || temporaryDirectory.mkdirs())
         val file = File.createTempFile("drive-", ".part", temporaryDirectory)
         try {
             return block(file)
@@ -102,11 +126,6 @@ internal class JournalSyncEngine(
         }
     }
 
+    private fun revisionName(id: String) = "mj1-revision-$id"
     private fun photoName(photo: RevisionPhoto) = "mj1-photo-${photo.id}-${photo.sha256}"
-
-    private companion object {
-        const val REVISION_PREFIX = "mj1-revision-"
-    }
 }
-
-internal class DifferentSyncAccount : IllegalStateException()

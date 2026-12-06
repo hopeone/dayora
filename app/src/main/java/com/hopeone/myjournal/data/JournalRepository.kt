@@ -94,12 +94,35 @@ class JournalRepository(
         for (entry in syncDao.legacyEntries()) seed(entry)
     }
 
-    internal suspend fun importRevisions(revisions: List<JournalRevision>, checkAccount: () -> Unit) =
+    // 사진 원본은 불변이므로 같은 시점의 변경 이력만 잠금 안에서 확보한다.
+    internal suspend fun backupRevisions(): List<JournalRevision> = withPhotoStorage {
+        for (entry in syncDao.legacyEntries()) seed(entry)
+        syncDao.allRevisions().map { JournalRevision.decode(it.payload) }
+    }
+
+    internal suspend fun importRevisions(
+        revisions: List<JournalRevision>, checkAccount: () -> Unit, restoreVisible: Boolean = false,
+    ) =
         withPhotoStorage {
             database.withTransaction {
                 checkAccount()
+                // 예전 DB의 미변환 기록도 복원 전에 이력으로 보존한다.
+                if (restoreVisible) for (entry in syncDao.legacyEntries()) seed(entry)
                 for (revision in revisions) storeRevision(revision, uploaded = true)
-                for (id in revisions.map { it.entryId }.distinct()) project(id)
+                for ((id, backupHistory) in revisions.groupBy { it.entryId }) {
+                    if (restoreVisible) {
+                        val current = resolveRevisions(syncDao.history(id).map { JournalRevision.decode(it.payload) })
+                        // 새 수정이나 삭제가 있으면 백업 내용을 별도 가지로 되살려 양쪽 내용을 보존한다.
+                        for (display in resolveRevisions(backupHistory)) {
+                            val source = display.revision
+                            if (current.none { it.revision.entry == source.entry && it.revision.photos == source.photos }) {
+                                val restoredId = stableUuid("restored:${source.id}")
+                                storeRevision(source.copy(id = restoredId, parent = source.id), uploaded = false)
+                            }
+                        }
+                    }
+                    project(id)
+                }
             }
         }
 

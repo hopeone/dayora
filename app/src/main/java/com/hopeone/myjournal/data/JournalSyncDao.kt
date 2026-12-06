@@ -42,6 +42,9 @@ internal interface JournalSyncDao {
     @Query("SELECT * FROM sync_revisions WHERE entryId = :id")
     suspend fun history(id: String): List<SyncRevisionRow>
 
+    @Query("SELECT * FROM sync_revisions")
+    suspend fun allRevisions(): List<SyncRevisionRow>
+
     @Query("SELECT id FROM sync_revisions")
     suspend fun revisionIds(): List<String>
 

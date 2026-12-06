@@ -82,4 +82,36 @@
         <item quantity="one">%1$d entry</item>
         <item quantity="other">%1$d entries</item>
     </plurals>
+    <string name="today">Today</string>
+    <string name="photos_only">Only entries with photos</string>
+    <string name="selected_day_only">Selected day only</string>
+    <string name="quick_entry">Quick entry menu</string>
+    <string name="quick_text">Text entry</string>
+    <string name="quick_camera">Take a photo</string>
+    <string name="quick_gallery">Attach from gallery</string>
+    <string name="camera_unavailable">Could not open the camera.</string>
+    <string name="drive_backup_restore">Google Drive backup and restore</string>
+    <string name="device_name">Device name: %1$s</string>
+    <string name="edit_device_name">Edit device name</string>
+    <string name="device_name_input">Device name</string>
+    <string name="last_backup">Last backup: %1$s</string>
+    <string name="create_backup">Create backup</string>
+    <string name="restore_backup">Restore from backup</string>
+    <string name="legacy_backup">Previous Drive backup</string>
+    <string name="no_backups">No backups are available.</string>
+    <string name="backup_saved">Backup saved to Google Drive.</string>
+    <string name="backup_restored">Backup restored.</string>
+    <string name="backup_failed">The operation failed. Local data is preserved.</string>
+    <string name="restore_warning">Backup changes can replace the displayed version of an existing entry. Previous versions are preserved in the journal history. Continue?</string>
+    <string name="reset_google_auth">Reset Google authentication</string>
+    <string name="reset_google_description">Reset Google sign-in on this device. Entries and photos are preserved.</string>
+    <string name="current_version">Current version: %1$s</string>
+    <string name="check_update">Check for updates</string>
+    <string name="version_current">You are using the latest version.</string>
+    <string name="update_check_failed">Could not check GitHub releases.</string>
+    <string name="update_available">Update %1$s available</string>
+    <string name="update_no_notes">No release notes are available.</string>
+    <string name="install_update">Download and install</string>
+    <string name="update_permission">Allow installs for this app, then check for updates again.</string>
+    <string name="update_install_failed">The download or APK verification failed.</string>
 </resources>

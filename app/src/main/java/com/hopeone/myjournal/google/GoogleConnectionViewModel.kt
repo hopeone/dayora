@@ -11,7 +11,14 @@ import androidx.lifecycle.viewModelScope
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
-import com.hopeone.myjournal.sync.JournalSyncSchedule
+import android.os.Build
+import com.hopeone.myjournal.data.JournalRepository
+import com.hopeone.myjournal.sync.DriveBackup
+import com.hopeone.myjournal.sync.DriveHttpError
+import com.hopeone.myjournal.sync.DriveSyncStore
+import com.hopeone.myjournal.sync.JournalSyncEngine
+import java.io.File
+import java.time.Instant
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,27 +39,112 @@ internal data class GoogleConnectionState(
     val busy: Boolean = false,
     val message: ConnectionMessage? = null,
     val consent: PendingIntent? = null,
+    val backupMessage: BackupMessage? = null,
+    val backups: List<DriveBackup>? = null,
+    val lastBackup: DriveBackup? = null,
 )
+
+internal enum class BackupMessage { Saved, Restored, Failed }
 
 internal class GoogleConnectionViewModel(
     context: Context,
     private val webClientId: String,
-    private val sync: JournalSyncSchedule,
+    repository: JournalRepository,
 ) : ViewModel() {
-    val syncState = sync.states
-    val initialSyncState get() = sync.readStatus()
-    fun syncNow() {
-        if (_state.value.email != null && !_state.value.busy) sync.start()
-    }
+    private val engine = JournalSyncEngine(repository, File(context.filesDir, "sync_staging"))
+    private val preferences = context.getSharedPreferences("journal_backup", Context.MODE_PRIVATE)
     private val connection = GoogleDriveConnection(context.applicationContext)
     private val savedEmail = connection.savedEmail
     private val _state = MutableStateFlow(
         GoogleConnectionState(
             email = savedEmail,
+            lastBackup = readLastBackup(savedEmail),
             status = if (savedEmail == null) ConnectionStatus.Disconnected else ConnectionStatus.Unverified,
         ),
     )
     val state = _state.asStateFlow()
+    private val _deviceName = MutableStateFlow(preferences.getString("device_name", null) ?: Build.MODEL)
+    val deviceName = _deviceName.asStateFlow()
+
+    fun renameDevice(name: String) {
+        val cleaned = name.trim().take(60).ifBlank { Build.MODEL }
+        preferences.edit().putString("device_name", cleaned).apply()
+        _deviceName.value = cleaned
+    }
+
+    private fun readLastBackup(email: String?): DriveBackup? {
+        if (email == null || preferences.getString("last_email", null) != email) return null
+        return DriveBackup(null, preferences.getString("last_device", null),
+            Instant.ofEpochMilli(preferences.getLong("last_time", 0)), preferences.getInt("last_count", 0))
+    }
+
+    fun createBackup() = withDrive { store, email ->
+        val backup = engine.backup(store, deviceName.value)
+        preferences.edit().putString("last_email", email).putString("last_device", backup.deviceName)
+            .putLong("last_time", backup.createdAt.toEpochMilli()).putInt("last_count", backup.count).apply()
+        _state.value = _state.value.copy(lastBackup = backup, backupMessage = BackupMessage.Saved)
+    }
+
+    fun showBackups() = withDrive { store, _ ->
+        _state.value = _state.value.copy(backups = engine.backups(store))
+    }
+
+    fun closeBackups() {
+        _state.value = _state.value.copy(backups = null)
+    }
+
+    fun restore(backup: DriveBackup) = withDrive { store, email ->
+        engine.restore(store, backup) { check(connection.savedEmail == email) }
+        _state.value = _state.value.copy(backups = null, backupMessage = BackupMessage.Restored)
+    }
+
+    private fun withDrive(operation: suspend (DriveSyncStore, String) -> Unit) {
+        val email = _state.value.email ?: return
+        runOperation(invalidateStatus = false) {
+            val token = connection.syncToken(email)
+            if (token == null) {
+                permissionRequired()
+                return@runOperation
+            }
+            try {
+                operation(DriveSyncStore(token), email)
+                finish()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error is DriveHttpError && error.status == 401) {
+                    try {
+                        connection.clearToken(token)
+                    } finally {
+                        permissionRequired()
+                    }
+                } else {
+                    _state.value = _state.value.copy(backupMessage = BackupMessage.Failed)
+                    finish()
+                }
+            }
+        }
+    }
+
+    // 인증 초기화는 계정 선택 캐시만 지우므로 기록과 원본 사진은 그대로 유지된다.
+    fun resetAuthentication() {
+        if (_state.value.busy) return
+        val email = _state.value.email
+        connection.forgetAccount()
+        _state.value = GoogleConnectionState(busy = true)
+        continueOperation(ConnectionMessage.CredentialClearFailed) {
+            try {
+                if (email != null) connection.syncToken(email)?.let { connection.clearToken(it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 서버 인증이 이미 만료되어도 기기에 저장된 계정 선택은 초기화한다.
+            }
+            connection.clearCredentialState()
+            finish(ConnectionMessage.Disconnected)
+        }
+    }
+
     private var consentEmail: String? = null
 
     init {
@@ -78,7 +170,6 @@ internal class GoogleConnectionViewModel(
         val email = _state.value.email ?: return
         runOperation(error = ConnectionMessage.DisconnectFailed, invalidateStatus = false) {
             connection.revokeAccess(email)
-            sync.stop()
             connection.forgetAccount()
             _state.value = GoogleConnectionState(busy = true)
             try {
@@ -141,11 +232,10 @@ internal class GoogleConnectionViewModel(
         }
 
         connection.rememberAccount(email)
-        _state.value = _state.value.copy(email = email, status = ConnectionStatus.Unverified)
+        _state.value = _state.value.copy(email = email, status = ConnectionStatus.Unverified, lastBackup = readLastBackup(email))
         when (connection.probe(token)) {
             in 200..299 -> {
                 _state.value = _state.value.copy(status = ConnectionStatus.Verified)
-                sync.onDriveVerified()
                 finish()
             }
             401 -> {
@@ -176,7 +266,7 @@ internal class GoogleConnectionViewModel(
         val current = _state.value
         if (current.busy) return
         val status = if (invalidateStatus && current.email != null) ConnectionStatus.Unverified else current.status
-        _state.value = current.copy(busy = true, status = status, message = null)
+        _state.value = current.copy(busy = true, status = status, message = null, backupMessage = null)
         continueOperation(error) {
             when {
                 !connection.isOnline() -> finish(ConnectionMessage.NetworkError)

@@ -14,12 +14,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class DriveHttpError(val status: Int, val retryable: Boolean) : IOException("Drive HTTP $status")
-internal data class DriveObject(val id: String, val name: String, val md5: String)
+internal data class DriveObject(val id: String, val name: String, val md5: String, val createdTime: String = "", val description: String = "")
 
 internal interface SyncStore {
     suspend fun list(): List<DriveObject>
     suspend fun allocateId(): String
-    suspend fun upload(id: String, name: String, source: File): DriveObject
+    suspend fun upload(id: String, name: String, source: File, description: String? = null): DriveObject
     suspend fun download(remote: DriveObject, target: File)
 }
 
@@ -28,8 +28,8 @@ internal class DriveSyncStore(private val token: String) : SyncStore {
         val files = mutableListOf<DriveObject>()
         var page: String? = null
         do {
-            val query = "spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name,md5Checksum)" +
-                "&q=" + Uri.encode("trashed = false and (name contains 'mj1-revision-' or name contains 'mj1-photo-')")
+            val query = "spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name,md5Checksum,createdTime,description)" +
+                "&q=" + Uri.encode("trashed = false and (name contains 'mj1-revision-' or name contains 'mj1-photo-' or name contains 'mj1-backup-')")
             val response = request("/drive/v3/files?$query" + (page?.let { "&pageToken=${Uri.encode(it)}" } ?: "")) {
                 JSONObject(it.reader(Charsets.UTF_8).readText())
             }
@@ -48,15 +48,16 @@ internal class DriveSyncStore(private val token: String) : SyncStore {
             JSONObject(it.reader(Charsets.UTF_8).readText()).getJSONArray("ids").getString(0)
         }
 
-    override suspend fun upload(id: String, name: String, source: File): DriveObject {
+    override suspend fun upload(id: String, name: String, source: File, description: String?): DriveObject {
         val boundary = UUID.randomUUID().toString()
         val metadata = JSONObject().put("id", id).put("name", name)
             .put("parents", JSONArray().put("appDataFolder"))
+        if (description != null) metadata.put("description", description)
         val header = ("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
             "--$boundary\r\nContent-Type: application/octet-stream\r\n\r\n").toByteArray()
         val footer = "\r\n--$boundary--\r\n".toByteArray()
         val remote = try {
-            request("/upload/drive/v3/files?uploadType=multipart&fields=id,name,md5Checksum", setup = { connection ->
+            request("/upload/drive/v3/files?uploadType=multipart&fields=id,name,md5Checksum,createdTime,description", setup = { connection ->
                 connection.requestMethod = "POST"
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
@@ -70,7 +71,7 @@ internal class DriveSyncStore(private val token: String) : SyncStore {
         } catch (error: DriveHttpError) {
             if (error.status != 409) throw error
             // 재시도에서 이미 존재하면 동일한 내용인지 확인한 뒤 성공으로 처리한다.
-            request("/drive/v3/files/${Uri.encode(id)}?fields=id,name,md5Checksum") {
+            request("/drive/v3/files/${Uri.encode(id)}?fields=id,name,md5Checksum,createdTime,description") {
                 JSONObject(it.reader(Charsets.UTF_8).readText()).toDriveObject()
             }
         }
@@ -114,7 +115,7 @@ internal class DriveSyncStore(private val token: String) : SyncStore {
         }
     }
 
-    private fun JSONObject.toDriveObject() = DriveObject(getString("id"), getString("name"), optString("md5Checksum"))
+    private fun JSONObject.toDriveObject() = DriveObject(getString("id"), getString("name"), optString("md5Checksum"), optString("createdTime"), optString("description"))
 }
 
 private suspend fun transfer(input: InputStream, output: java.io.OutputStream) {

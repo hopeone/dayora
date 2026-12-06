@@ -14,6 +14,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +22,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,23 +36,33 @@ import com.hopeone.myjournal.R
 import com.hopeone.myjournal.google.ConnectionMessage
 import com.hopeone.myjournal.google.ConnectionStatus
 import com.hopeone.myjournal.google.GoogleConnectionState
-import com.hopeone.myjournal.sync.SyncOutcome
-import com.hopeone.myjournal.sync.SyncStatus
-import java.time.Instant
+import com.hopeone.myjournal.google.BackupMessage
+import com.hopeone.myjournal.sync.DriveBackup
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GoogleSettingsScreen(
     state: GoogleConnectionState,
-    sync: SyncStatus,
+    deviceName: String,
+    onRenameDevice: (String) -> Unit,
     onBack: () -> Unit,
     onConnect: () -> Unit,
     onTest: () -> Unit,
     onDisconnect: () -> Unit,
-    onSync: () -> Unit,
+    onResetAuthentication: () -> Unit,
+    onBackup: () -> Unit,
+    onShowBackups: () -> Unit,
+    onCloseBackups: () -> Unit,
+    onRestore: (DriveBackup) -> Unit,
 ) {
     var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
-    var confirmSync by rememberSaveable { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+    var editingName by rememberSaveable { mutableStateOf(false) }
+    var inputName by rememberSaveable { mutableStateOf("") }
+    var selectedBackup by remember(state.backups) { mutableStateOf<DriveBackup?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -62,7 +78,12 @@ internal fun GoogleSettingsScreen(
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(stringResource(R.string.google_drive), style = MaterialTheme.typography.headlineSmall)
+            UpdateSettings()
+            Text(stringResource(R.string.device_name, deviceName), style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { inputName = deviceName; editingName = true }) {
+                Text(stringResource(R.string.edit_device_name))
+            }
+            Text(stringResource(R.string.drive_backup_restore), style = MaterialTheme.typography.headlineSmall)
             state.email?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
             Text(
                 stringResource(
@@ -97,44 +118,87 @@ internal fun GoogleSettingsScreen(
                 TextButton(enabled = !state.busy, onClick = { confirmDisconnect = true }) {
                     Text(stringResource(R.string.google_disconnect))
                 }
-                Text(stringResource(R.string.sync_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(when {
-                    !sync.enabled -> R.string.sync_off
-                    sync.running -> R.string.sync_running
-                    sync.outcome == SyncOutcome.DifferentAccount -> R.string.sync_other_account
-                    sync.outcome == SyncOutcome.Permission -> R.string.sync_permission
-                    sync.outcome == SyncOutcome.Retrying -> R.string.sync_retrying
-                    sync.queued -> R.string.sync_queued
-                    sync.outcome == SyncOutcome.Success -> R.string.sync_success
-                    sync.outcome == SyncOutcome.Failed -> R.string.sync_failed
-                    else -> R.string.sync_queued
-                }))
-                if (sync.lastSuccess != 0L) {
-                    Text(stringResource(R.string.sync_last_success, formatTimestamp(Instant.ofEpochMilli(sync.lastSuccess))))
+                TextButton(enabled = !state.busy, onClick = { confirmReset = true }) {
+                    Text(stringResource(R.string.reset_google_auth))
                 }
-                Button(enabled = !state.busy && !sync.running, onClick = {
-                    if (sync.enabled) onSync() else confirmSync = true
-                }) {
-                    Text(stringResource(if (sync.enabled) R.string.sync_now else R.string.sync_start))
+                state.lastBackup?.let { Text(stringResource(R.string.last_backup, backupLabel(it))) }
+                Button(enabled = !state.busy, onClick = onBackup) { Text(stringResource(R.string.create_backup)) }
+                OutlinedButton(enabled = !state.busy, onClick = onShowBackups) { Text(stringResource(R.string.restore_backup)) }
+                state.backupMessage?.let {
+                    Text(stringResource(when (it) {
+                        BackupMessage.Saved -> R.string.backup_saved
+                        BackupMessage.Restored -> R.string.backup_restored
+                        BackupMessage.Failed -> R.string.backup_failed
+                    }))
                 }
             }
         }
     }
 
-    if (confirmSync) {
+    if (editingName) {
         AlertDialog(
-            onDismissRequest = { confirmSync = false },
-            title = { Text(stringResource(R.string.sync_start)) },
-            text = { Text(stringResource(R.string.sync_start_description)) },
-            dismissButton = {
-                TextButton(onClick = { confirmSync = false }) { Text(stringResource(R.string.cancel)) }
+            onDismissRequest = { editingName = false },
+            title = { Text(stringResource(R.string.edit_device_name)) },
+            text = {
+                OutlinedTextField(
+                    value = inputName, onValueChange = { inputName = it.take(60) }, singleLine = true,
+                    label = { Text(stringResource(R.string.device_name_input)) },
+                )
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmSync = false
-                    onSync()
-                }) { Text(stringResource(R.string.sync_start)) }
+            dismissButton = { TextButton(onClick = { editingName = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = { TextButton(onClick = {
+                onRenameDevice(inputName)
+                editingName = false
+            }) { Text(stringResource(R.string.save)) } },
+        )
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.reset_google_auth)) },
+            text = { Text(stringResource(R.string.reset_google_description)) },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = { TextButton(onClick = {
+                confirmReset = false
+                onResetAuthentication()
+            }) { Text(stringResource(R.string.reset_google_auth)) } },
+        )
+    }
+    val backups = state.backups
+    if (backups != null && selectedBackup == null && !state.busy) {
+        AlertDialog(
+            onDismissRequest = onCloseBackups,
+            title = { Text(stringResource(R.string.restore_backup)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (backups.isEmpty()) Text(stringResource(R.string.no_backups))
+                    for (backup in backups) {
+                        TextButton(onClick = { selectedBackup = backup }) {
+                            Text(backupLabel(backup) + " · " +
+                                androidx.compose.ui.res.pluralStringResource(R.plurals.entry_count, backup.count, backup.count))
+                        }
+                    }
+                }
             },
+            confirmButton = { TextButton(onClick = onCloseBackups) { Text(stringResource(R.string.close)) } },
+        )
+    }
+    selectedBackup?.takeUnless { state.busy }?.let { backup ->
+        AlertDialog(
+            onDismissRequest = { selectedBackup = null },
+            title = { Text(stringResource(R.string.restore_backup)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(backupLabel(backup))
+                    Text(androidx.compose.ui.res.pluralStringResource(R.plurals.entry_count, backup.count, backup.count))
+                    Text(stringResource(R.string.restore_warning))
+                }
+            },
+            dismissButton = { TextButton(onClick = { selectedBackup = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = { TextButton(onClick = {
+                selectedBackup = null
+                onRestore(backup)
+            }) { Text(stringResource(R.string.restore_backup)) } },
         )
     }
 
@@ -169,4 +233,67 @@ private fun ConnectionMessage.resourceId(): Int = when (this) {
     ConnectionMessage.DisconnectFailed -> R.string.google_disconnect_failed
     ConnectionMessage.Disconnected -> R.string.google_disconnected
     ConnectionMessage.CredentialClearFailed -> R.string.google_credential_clear_failed
+}
+
+@Composable
+private fun backupLabel(backup: DriveBackup): String {
+    val timestamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
+        .withZone(ZoneId.systemDefault()).format(backup.createdAt)
+    return "${backup.deviceName ?: stringResource(R.string.legacy_backup)} ($timestamp)"
+}
+
+@Composable
+private fun UpdateSettings() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val installed = remember(context) { ReleaseUpdates.installedVersion(context) }
+    var checking by remember { mutableStateOf(false) }
+    var offered by remember { mutableStateOf<ReleaseUpdate?>(null) }
+    var feedback by remember { mutableStateOf<Int?>(null) }
+    Text(stringResource(R.string.current_version, installed), style = MaterialTheme.typography.titleMedium)
+    OutlinedButton(enabled = !checking, onClick = {
+        checking = true
+        feedback = null
+        scope.launch {
+            try {
+                offered = ReleaseUpdates.latest(installed)
+                if (offered == null) feedback = R.string.version_current
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                feedback = R.string.update_check_failed
+            } finally {
+                checking = false
+            }
+        }
+    }) { Text(stringResource(R.string.check_update)) }
+    if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+    feedback?.let { Text(stringResource(it)) }
+    offered?.takeUnless { checking }?.let { release ->
+        AlertDialog(
+            onDismissRequest = { offered = null },
+            title = { Text(stringResource(R.string.update_available, release.version)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(release.notes.ifBlank { stringResource(R.string.update_no_notes) })
+                }
+            },
+            dismissButton = { TextButton(onClick = { offered = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = { TextButton(onClick = {
+                checking = true
+                offered = null
+                scope.launch {
+                    try {
+                        if (!ReleaseUpdates.install(context, release)) feedback = R.string.update_permission
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        feedback = R.string.update_install_failed
+                    } finally {
+                        checking = false
+                    }
+                }
+            }) { Text(stringResource(R.string.install_update)) } },
+        )
+    }
 }

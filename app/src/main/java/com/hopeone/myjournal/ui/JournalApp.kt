@@ -37,7 +37,7 @@ internal fun JournalApp(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     if (settingsOpen) {
         val google by googleViewModel.state.collectAsStateWithLifecycle()
-        val sync by googleViewModel.syncState.collectAsStateWithLifecycle(googleViewModel.initialSyncState)
+        val deviceName by googleViewModel.deviceName.collectAsStateWithLifecycle()
         val contract = remember { ActivityResultContracts.StartIntentSenderForResult() }
         val launcher = rememberLauncherForActivityResult(contract) {
             googleViewModel.consentResult(it.resultCode, it.data)
@@ -55,12 +55,17 @@ internal fun JournalApp(
         BackHandler { if (!google.busy) settingsOpen = false }
         GoogleSettingsScreen(
             state = google,
-            sync = sync,
+            deviceName = deviceName,
+            onRenameDevice = googleViewModel::renameDevice,
             onBack = { settingsOpen = false },
             onConnect = { googleViewModel.connect(activity) },
             onTest = googleViewModel::testConnection,
             onDisconnect = googleViewModel::disconnect,
-            onSync = googleViewModel::syncNow,
+            onResetAuthentication = googleViewModel::resetAuthentication,
+            onBackup = googleViewModel::createBackup,
+            onShowBackups = googleViewModel::showBackups,
+            onCloseBackups = googleViewModel::closeBackups,
+            onRestore = googleViewModel::restore,
         )
         return
     }
@@ -73,6 +78,8 @@ internal fun JournalApp(
             // 메인 화면에서만 달력 선택과 전체 기록 목록을 각각 구독한다.
             val selection by viewModel.calendarSelection.collectAsStateWithLifecycle()
             val timeline by viewModel.timeline.collectAsStateWithLifecycle()
+            val photosOnly by viewModel.photosOnly.collectAsStateWithLifecycle()
+            val selectedDayOnly by viewModel.selectedDayOnly.collectAsStateWithLifecycle()
             TimelineScreen(
                 selection = selection,
                 state = timeline,
@@ -89,6 +96,11 @@ internal fun JournalApp(
                 onSelectDate = viewModel::selectDate,
                 onVisibleDate = viewModel::followVisibleDate,
                 onRetry = viewModel::retryTimeline,
+                photosOnly = photosOnly,
+                onPhotosOnly = { viewModel.photosOnly.value = it },
+                selectedDayOnly = selectedDayOnly,
+                onSelectedDayOnly = { viewModel.selectedDayOnly.value = it },
+                onMoveCalendar = viewModel::moveCalendar,
                 onAdd = viewModel::createEntry,
                 onOpen = viewModel::openEntry,
                 onSettings = { settingsOpen = true },
@@ -110,7 +122,8 @@ internal fun JournalApp(
             onDateChange = viewModel::changeDate,
             onTitleChange = viewModel::changeTitle,
             onBodyChange = viewModel::changeBody,
-            onPhotosPicked = viewModel::addPhotos,
+            onPhotosPicked = { viewModel.addPhotos(it) },
+            onCameraPhoto = { uri, file -> viewModel.addPhotos(listOf(uri), file) },
             onRemovePhoto = viewModel::removePhoto,
             onSave = viewModel::saveEntry,
         )

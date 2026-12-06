@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,8 +29,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,6 +47,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -90,10 +99,21 @@ fun TimelineScreen(
     onSelectDate: (LocalDate) -> Unit,
     onVisibleDate: (LocalDate) -> Unit,
     onRetry: () -> Unit,
-    onAdd: () -> Unit,
+    photosOnly: Boolean,
+    onPhotosOnly: (Boolean) -> Unit,
+    selectedDayOnly: Boolean,
+    onSelectedDayOnly: (Boolean) -> Unit,
+    onMoveCalendar: (LocalDate) -> Unit,
+    onAdd: (QuickEntry) -> Unit,
     onOpen: (EntryWithPhotos) -> Unit,
     onSettings: () -> Unit,
 ) {
+    var autoCollapsed by rememberSaveable { mutableStateOf(false) }
+    var showQuickMenu by rememberSaveable { mutableStateOf(false) }
+    val expanded = calendarExpanded && !autoCollapsed
+    val quickMenuLabel = stringResource(R.string.quick_entry)
+    // 손가락이 조금 흔들렸을 때는 접지 않도록 스크롤 거리를 누적한다.
+    val collapseDistance = with(LocalDensity.current) { 24.dp.toPx() }
     val addLabel = stringResource(R.string.add_entry)
     val positions = remember(state.entriesByDate) {
         TimelinePositions(state.entriesByDate.mapValues { it.value.size })
@@ -107,11 +127,15 @@ fun TimelineScreen(
     }
     val currentDatesByEntry by rememberUpdatedState(datesByEntry)
     val currentOnVisibleDate by rememberUpdatedState(onVisibleDate)
-    val followCalendar = remember(listState) {
+    val followCalendar = remember(listState, collapseDistance) {
         object : NestedScrollConnection {
             private var followingGesture = false
+            private var upwardDistance = 0f
 
-            fun stopFollowing() { followingGesture = false }
+            fun stopFollowing() {
+                followingGesture = false
+                upwardDistance = 0f
+            }
 
             fun reportVisibleDate() {
                 val key = listState.layoutInfo.visibleItemsInfo.firstOrNull {
@@ -124,7 +148,11 @@ fun TimelineScreen(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && consumed.y != 0f) followingGesture = true
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
+                    followingGesture = true
+                    upwardDistance = (upwardDistance - consumed.y).coerceAtLeast(0f)
+                    if (upwardDistance >= collapseDistance) autoCollapsed = true
+                }
                 if (followingGesture && consumed.y != 0f) reportVisibleDate()
                 return Offset.Zero
             }
@@ -144,10 +172,6 @@ fun TimelineScreen(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
                         if (searchQuery == null) {
-                            CalendarToggle(calendarExpanded) {
-                                if (!calendarExpanded) followCalendar.reportVisibleDate()
-                                onToggleCalendar()
-                            }
                             TextButton(onClick = onSearch) { Text(stringResource(R.string.search)) }
                             TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
                         } else {
@@ -166,43 +190,101 @@ fun TimelineScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                             .focusRequester(focus),
                     )
+                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = photosOnly, onCheckedChange = onPhotosOnly)
+                        TextButton(onClick = { onPhotosOnly(!photosOnly) }) { Text(stringResource(R.string.photos_only)) }
+                    }
                 }
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAdd, modifier = Modifier.semantics {
-                contentDescription = addLabel
-            }) {
-                Text("+", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineMedium)
+            Box {
+                Surface(
+                    modifier = Modifier.size(56.dp).clip(MaterialTheme.shapes.large)
+                        .combinedClickable(
+                            role = Role.Button, onClickLabel = addLabel, onLongClickLabel = quickMenuLabel,
+                            onClick = { onAdd(QuickEntry.Text) }, onLongClick = { showQuickMenu = true },
+                        ).semantics { contentDescription = addLabel },
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("+", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineMedium)
+                    }
+                }
+                DropdownMenu(expanded = showQuickMenu, onDismissRequest = { showQuickMenu = false }) {
+                    listOf(
+                        QuickEntry.Text to R.string.quick_text,
+                        QuickEntry.Camera to R.string.quick_camera,
+                        QuickEntry.Gallery to R.string.quick_gallery,
+                    ).forEach { (source, label) ->
+                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                            showQuickMenu = false
+                            onAdd(source)
+                        })
+                    }
+                }
             }
         },
     ) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            val compact = maxHeight < 470.dp
-            val dayHeight = if (compact) ((maxHeight - 174.dp) / 6).coerceIn(18.dp, 44.dp) else 48.dp
+            val calendarHeight = maxHeight - calendarToggleSize
+            val compact = calendarHeight < 470.dp
+            val dayHeight = if (compact) ((calendarHeight - 174.dp) / 6).coerceIn(18.dp, 44.dp) else 48.dp
             Column(Modifier.fillMaxSize()) {
-                AnimatedVisibility(
-                    visible = searchQuery == null && calendarExpanded,
-                    enter = expandVertically(expandFrom = Alignment.Top),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top),
-                ) {
-                    MonthCalendar(
-                        selection, state.markedDates,
-                        onSelectDate = { date ->
+                if (searchQuery == null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            // 날짜 영역만 접어 카드 하단의 펼치기 버튼은 계속 표시한다.
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = expandVertically(expandFrom = Alignment.Top),
+                                exit = shrinkVertically(shrinkTowards = Alignment.Top),
+                            ) {
+                                MonthCalendar(
+                                    selection, state.markedDates,
+                                    onSelectDate = { date ->
+                                        followCalendar.stopFollowing()
+                                        onSelectDate(date)
+                                        positions.forDate(date)?.let { listState.requestScrollToItem(it) }
+                                    },
+                                    onMoveMonth = { offset ->
+                                        followCalendar.stopFollowing()
+                                        val date = selection.dateInMonth(offset)
+                                        onMoveCalendar(date)
+                                        positions.forMonth(YearMonth.from(date))?.let { listState.requestScrollToItem(it) }
+                                    },
+                                    compact = compact,
+                                    dayHeight = dayHeight,
+                                )
+                            }
+                            CalendarToggle(expanded) {
+                                if (calendarExpanded && autoCollapsed) autoCollapsed = false
+                                else {
+                                    autoCollapsed = false
+                                    onToggleCalendar()
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val today = LocalDate.now()
                             followCalendar.stopFollowing()
-                            onSelectDate(date)
-                            positions.forDate(date)?.let { listState.requestScrollToItem(it) }
-                        },
-                        onMoveMonth = { offset ->
-                            followCalendar.stopFollowing()
-                            val date = selection.dateInMonth(offset)
-                            onSelectDate(date)
-                            positions.forMonth(YearMonth.from(date))?.let { listState.requestScrollToItem(it) }
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        compact = compact,
-                        dayHeight = dayHeight,
-                    )
+                            onSelectDate(today)
+                            listState.requestScrollToItem(positions.forDate(today) ?: 0)
+                        }) { Text(stringResource(R.string.today)) }
+                        FilledTonalButton(onClick = {
+                            onSelectedDayOnly(!selectedDayOnly)
+                            listState.requestScrollToItem(0)
+                        }) { Text(stringResource(if (selectedDayOnly) R.string.all_entries else R.string.selected_day_only)) }
+                    }
                 }
                 LazyColumn(
                     state = listState,
@@ -220,7 +302,7 @@ fun TimelineScreen(
                         ) {
                             Text(
                                 text = stringResource(
-                                    if (searchQuery.isNullOrBlank()) R.string.all_entries else R.string.search_results,
+                                    if (searchQuery != null) R.string.search_results else if (selectedDayOnly) R.string.selected_day_only else R.string.all_entries,
                                 ),
                                 modifier = Modifier.weight(1f).semantics { heading() },
                                 style = MaterialTheme.typography.titleLarge,
@@ -243,7 +325,7 @@ fun TimelineScreen(
                         state.entriesByDate.isEmpty() -> item {
                             Text(
                                 stringResource(
-                                    if (searchQuery.isNullOrBlank()) R.string.empty_timeline else R.string.empty_search,
+                                    if (searchQuery == null) R.string.empty_timeline else R.string.empty_search,
                                 ),
                                 modifier = Modifier.padding(vertical = 18.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -253,12 +335,15 @@ fun TimelineScreen(
                         else -> state.entriesByDate.forEach { (date, entries) ->
                             // 제목 줄과 각 카드를 별도 항목으로 두어 화면에 필요한 항목만 구성한다.
                             item(key = "date:$date", contentType = "dateHeading") {
-                                Text(
-                                    formatDate(date),
-                                    modifier = Modifier.padding(top = 8.dp).semantics { heading() },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(formatDate(date), Modifier.semantics { heading() },
+                                        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                    HorizontalDivider(Modifier.weight(1f))
+                                }
                             }
                             items(entries, key = { it.entry.id }, contentType = { "entry" }) { record ->
                                 EntryCard(record, onClick = { onOpen(record) })
@@ -271,12 +356,15 @@ fun TimelineScreen(
     }
 }
 
+private val calendarToggleSize = 48.dp
+
 @Composable
 private fun CalendarToggle(expanded: Boolean, onClick: () -> Unit) {
     val label = stringResource(if (expanded) R.string.collapse_calendar else R.string.expand_calendar)
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
-        Canvas(Modifier.size(24.dp)) {
+    // 16dp 꺾쇠를 가운데 두고 터치 영역은 48dp로 확보한다.
+    IconButton(onClick = onClick, modifier = Modifier.size(calendarToggleSize).semantics { contentDescription = label }) {
+        Canvas(Modifier.size(16.dp)) {
             val middle = Offset(center.x, center.y + (if (expanded) -3.dp else 3.dp).toPx())
             val edgeY = center.y + (if (expanded) 3.dp else -3.dp).toPx()
             val halfWidth = 5.dp.toPx()
@@ -293,7 +381,6 @@ private fun MonthCalendar(
     markedDates: Set<LocalDate>,
     onSelectDate: (LocalDate) -> Unit,
     onMoveMonth: (Long) -> Unit,
-    modifier: Modifier = Modifier,
     compact: Boolean = false,
     dayHeight: Dp = 48.dp,
 ) {
@@ -305,56 +392,50 @@ private fun MonthCalendar(
     val weeks = (leadingDays + month.lengthOfMonth() + 6) / 7
     val today = LocalDate.now()
 
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                MonthButton("‹", stringResource(R.string.previous_month), compact) { onMoveMonth(-1) }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            MonthButton("‹", stringResource(R.string.previous_month), compact) { onMoveMonth(-1) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    formatMonth(month),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            MonthButton("›", stringResource(R.string.next_month), compact) { onMoveMonth(1) }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            repeat(7) { index ->
+                val day = DayOfWeek.of((firstDayOfWeek.value - 1 + index) % 7 + 1)
+                Box(Modifier.weight(1f).height(if (compact) 22.dp else 30.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        formatMonth(month),
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        day.getDisplayName(TextStyle.SHORT_STANDALONE, locale),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
-                MonthButton("›", stringResource(R.string.next_month), compact) { onMoveMonth(1) }
             }
+        }
+        // 기기 지역의 주 시작 요일에 맞춰 각 날짜를 달력 칸에 배치한다.
+        repeat(weeks) { week ->
             Row(Modifier.fillMaxWidth()) {
-                repeat(7) { index ->
-                    val day = DayOfWeek.of((firstDayOfWeek.value - 1 + index) % 7 + 1)
-                    Box(Modifier.weight(1f).height(if (compact) 22.dp else 30.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            day.getDisplayName(TextStyle.SHORT_STANDALONE, locale),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                repeat(7) { day ->
+                    val dayOfMonth = week * 7 + day - leadingDays + 1
+                    if (dayOfMonth in 1..month.lengthOfMonth()) {
+                        val date = month.atDay(dayOfMonth)
+                        CalendarDay(
+                            date = date,
+                            selected = date == selection.date,
+                            today = date == today,
+                            hasEntries = date in markedDates,
+                            onClick = { onSelectDate(date) },
+                            modifier = Modifier.weight(1f),
+                            dayHeight = dayHeight,
                         )
-                    }
-                }
-            }
-            // 기기 지역의 주 시작 요일에 맞춰 각 날짜를 달력 칸에 배치한다.
-            repeat(weeks) { week ->
-                Row(Modifier.fillMaxWidth()) {
-                    repeat(7) { day ->
-                        val dayOfMonth = week * 7 + day - leadingDays + 1
-                        if (dayOfMonth in 1..month.lengthOfMonth()) {
-                            val date = month.atDay(dayOfMonth)
-                            CalendarDay(
-                                date = date,
-                                selected = date == selection.date,
-                                today = date == today,
-                                hasEntries = date in markedDates,
-                                onClick = { onSelectDate(date) },
-                                modifier = Modifier.weight(1f),
-                                dayHeight = dayHeight,
-                            )
-                        } else {
-                            Spacer(Modifier.weight(1f).height(dayHeight))
-                        }
+                    } else {
+                        Spacer(Modifier.weight(1f).height(dayHeight))
                     }
                 }
             }
@@ -429,7 +510,7 @@ private fun EntryCard(record: EntryWithPhotos, onClick: () -> Unit) {
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    formatDate(entry.date),
+                    formatEntryTime(entry.createdAt),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
