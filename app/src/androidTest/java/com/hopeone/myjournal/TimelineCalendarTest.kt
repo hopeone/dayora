@@ -1,6 +1,10 @@
 package com.hopeone.myjournal
 
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +43,34 @@ class TimelineCalendarTest {
 
     private fun wording(id: Int, vararg values: Any): String =
         InstrumentationRegistry.getInstrumentation().targetContext.getString(id, *values)
+
+    @Test
+    fun lightAndDarkThemesKeepCardAndActionTextReadable() {
+        fun contrast(first: Color, second: Color): Float {
+            val a = first.luminance()
+            val b = second.luminance()
+            return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+        }
+        compose.setContent {
+            for (dark in listOf(false, true)) {
+                DayoraTheme(darkTheme = dark) {
+                    val scheme = MaterialTheme.colorScheme
+                    SideEffect {
+                        check(contrast(scheme.onSurface, scheme.surfaceContainer) >= 4.5f)
+                        check(contrast(scheme.onSurfaceVariant, scheme.surfaceContainer) >= 4.5f)
+                        check(contrast(scheme.primary, scheme.onPrimary) >= 4.5f)
+                        check(contrast(scheme.primaryContainer, scheme.onPrimaryContainer) >= 4.5f)
+                        if (!dark) {
+                            check(scheme.background == Color(0xFFF4F6F9))
+                            check(scheme.surfaceContainer == Color.White)
+                            check(scheme.primary == Color(0xFF2563EB))
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
 
     @Test
     fun displaysCurrentVersionAndChecksPublishedRelease() {

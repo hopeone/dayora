@@ -3,6 +3,7 @@ package com.hopeone.myjournal.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
@@ -26,13 +27,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -206,8 +209,8 @@ fun TimelineScreen(
                             onClick = { onAdd(QuickEntry.Text) }, onLongClick = { showQuickMenu = true },
                         ).semantics { contentDescription = addLabel },
                     shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     shadowElevation = 6.dp,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -239,6 +242,7 @@ fun TimelineScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         shape = MaterialTheme.shapes.extraLarge,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             // 날짜 영역만 접어 카드 하단의 펼치기 버튼은 계속 표시한다.
@@ -280,10 +284,21 @@ fun TimelineScreen(
                             onSelectDate(today)
                             listState.requestScrollToItem(positions.forDate(today) ?: 0)
                         }) { Text(stringResource(R.string.today)) }
-                        FilledTonalButton(onClick = {
-                            onSelectedDayOnly(!selectedDayOnly)
-                            listState.requestScrollToItem(0)
-                        }) { Text(stringResource(if (selectedDayOnly) R.string.all_entries else R.string.selected_day_only)) }
+                        val colors = MaterialTheme.colorScheme
+                        OutlinedButton(
+                            onClick = {
+                                onSelectedDayOnly(!selectedDayOnly)
+                                listState.requestScrollToItem(0)
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selectedDayOnly) colors.primaryContainer else colors.surfaceContainerLow,
+                                contentColor = if (selectedDayOnly) colors.onPrimaryContainer else colors.onSurface,
+                            ),
+                            border = BorderStroke(1.dp, if (selectedDayOnly) colors.primaryContainer else colors.outlineVariant),
+                            modifier = Modifier.semantics { selected = selectedDayOnly },
+                        ) {
+                            Text(stringResource(if (selectedDayOnly) R.string.all_entries else R.string.selected_day_only))
+                        }
                     }
                 }
                 LazyColumn(
@@ -498,10 +513,11 @@ private fun CalendarDay(
 @Composable
 private fun EntryCard(record: EntryWithPhotos, onClick: () -> Unit) {
     val entry = record.entry
-    Card(
+    OutlinedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
