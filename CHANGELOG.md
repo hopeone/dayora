@@ -1,5 +1,11 @@
 # 변경 이력
 
+## 2026-12-25 · 1.8 (versionCode 8)
+
+- TimelineScreen.kt에서 목록 스크롤에 따른 자동 접힘을 제거하고 달력과 필터 아래에 기록 헤더를 고정했습니다. 달력은 버튼으로 접고 펼칠 수 있습니다.
+- TimelinePositions.kt에서 고정 헤더를 제외해 날짜와 월을 선택하면 해당 날짜 제목으로 이동하도록 조정했습니다.
+- TimelineNavigationTest.kt와 TimelineCalendarTest.kt에 변경된 목록 위치와 스크롤 후 달력 고정 검사를 반영했습니다. app/build.gradle.kts의 버전을 1.8(8)로 올렸습니다.
+
 ## 2026-12-25 · 1.7 (versionCode 7)
 
 - Color.kt, Theme.kt, Type.kt에 인디고 슬레이트 팔레트와 Pretendard 세 굵기, 고정 폭 숫자 설정을 적용했습니다.

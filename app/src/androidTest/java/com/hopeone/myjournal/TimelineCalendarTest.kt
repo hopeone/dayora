@@ -148,10 +148,15 @@ class TimelineCalendarTest {
         check(list.fetchSemanticsNode().boundsInRoot.height > expandedHeight)
         compose.onNodeWithContentDescription(wording(R.string.expand_calendar)).performClick()
         compose.onNodeWithText("MARCH record 0").assertIsDisplayed()
+        val heading = compose.onNodeWithText(wording(R.string.all_entries))
+        val calendar = compose.onNodeWithContentDescription(wording(R.string.previous_month))
+        val calendarTop = calendar.fetchSemanticsNode().boundsInRoot.top
         repeat(4) {
             list.performTouchInput { swipeUp(durationMillis = 250) }
         }
-        compose.onNodeWithContentDescription(wording(R.string.expand_calendar)).performClick()
+        compose.onNodeWithContentDescription(wording(R.string.collapse_calendar)).assertIsDisplayed()
+        heading.assertIsDisplayed()
+        check(calendar.fetchSemanticsNode().boundsInRoot.top == calendarTop)
         compose.onNodeWithText(formatMonth(YearMonth.from(march))).assertDoesNotExist()
         compose.onNodeWithContentDescription(wording(R.string.previous_month)).assertIsDisplayed()
         compose.onNodeWithText(wording(R.string.today)).performClick()

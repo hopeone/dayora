@@ -67,7 +67,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -114,12 +113,8 @@ fun TimelineScreen(
     onOpen: (EntryWithPhotos) -> Unit,
     onSettings: () -> Unit,
 ) {
-    var autoCollapsed by rememberSaveable { mutableStateOf(false) }
     var showQuickMenu by rememberSaveable { mutableStateOf(false) }
-    val expanded = calendarExpanded && !autoCollapsed
     val quickMenuLabel = stringResource(R.string.quick_entry)
-    // 손가락이 조금 흔들렸을 때는 접지 않도록 스크롤 거리를 누적한다.
-    val collapseDistance = with(LocalDensity.current) { 24.dp.toPx() }
     val addLabel = stringResource(R.string.add_entry)
     val positions = remember(state.entriesByDate) {
         TimelinePositions(state.entriesByDate.mapValues { it.value.size })
@@ -133,19 +128,17 @@ fun TimelineScreen(
     }
     val currentDatesByEntry by rememberUpdatedState(datesByEntry)
     val currentOnVisibleDate by rememberUpdatedState(onVisibleDate)
-    val followCalendar = remember(listState, collapseDistance) {
+    val followCalendar = remember(listState) {
         object : NestedScrollConnection {
             private var followingGesture = false
-            private var upwardDistance = 0f
 
             fun stopFollowing() {
                 followingGesture = false
-                upwardDistance = 0f
             }
 
             fun reportVisibleDate() {
                 val key = listState.layoutInfo.visibleItemsInfo.firstOrNull {
-                    it.index >= listState.firstVisibleItemIndex && it.key != "timelineHeading"
+                    it.index >= listState.firstVisibleItemIndex
                 }?.key as? String ?: return
                 // 카드 UUID를 유지해 날짜 변경이나 동기화 후에도 목록 위치가 보존되도록 한다.
                 val date = if (key.startsWith("date:")) LocalDate.parse(key.substringAfter(':'))
@@ -156,8 +149,6 @@ fun TimelineScreen(
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
                     followingGesture = true
-                    upwardDistance = (upwardDistance - consumed.y).coerceAtLeast(0f)
-                    if (upwardDistance >= collapseDistance) autoCollapsed = true
                 }
                 if (followingGesture && consumed.y != 0f) reportVisibleDate()
                 return Offset.Zero
@@ -240,7 +231,8 @@ fun TimelineScreen(
         },
     ) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            val calendarHeight = maxHeight - calendarToggleSize
+            // 고정된 기록 헤더 공간을 제외해 작은 화면에서도 목록이 보이도록 한다.
+            val calendarHeight = maxHeight - calendarToggleSize - 48.dp
             val compact = calendarHeight < 470.dp
             val dayHeight = if (compact) ((calendarHeight - 174.dp) / 6).coerceIn(18.dp, 44.dp) else 48.dp
             Column(Modifier.fillMaxSize()) {
@@ -254,7 +246,7 @@ fun TimelineScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             // 날짜 영역만 접어 카드 하단의 펼치기 버튼은 계속 표시한다.
                             AnimatedVisibility(
-                                visible = expanded,
+                                visible = calendarExpanded,
                                 enter = expandVertically(expandFrom = Alignment.Top),
                                 exit = shrinkVertically(shrinkTowards = Alignment.Top),
                             ) {
@@ -275,13 +267,7 @@ fun TimelineScreen(
                                     dayHeight = dayHeight,
                                 )
                             }
-                            CalendarToggle(expanded, selection.month) {
-                                if (calendarExpanded && autoCollapsed) autoCollapsed = false
-                                else {
-                                    autoCollapsed = false
-                                    onToggleCalendar()
-                                }
-                            }
+                            CalendarToggle(calendarExpanded, selection.month, onToggleCalendar)
                         }
                     }
                     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -315,6 +301,26 @@ fun TimelineScreen(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (searchQuery != null) R.string.search_results else if (selectedDayOnly) R.string.selected_day_only else R.string.all_entries,
+                        ),
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    if (!state.loading && !state.failed) {
+                        Text(
+                            pluralStringResource(R.plurals.entry_count, state.entryCount, state.entryCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().weight(1f).then(
@@ -323,28 +329,6 @@ fun TimelineScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item(key = "timelineHeading") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (searchQuery != null) R.string.search_results else if (selectedDayOnly) R.string.selected_day_only else R.string.all_entries,
-                                ),
-                                modifier = Modifier.weight(1f).semantics { heading() },
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            if (!state.loading && !state.failed) {
-                                Text(
-                                    pluralStringResource(R.plurals.entry_count, state.entryCount, state.entryCount),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
                     when {
                         state.loading -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                         state.failed -> item {

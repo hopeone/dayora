@@ -24,8 +24,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // 배포할 때는 설치된 앱보다 큰 값으로 올린다. 기존 로컬 릴리스 APK는 2였다.
-        versionCode = 7
-        versionName = "1.7"
+        versionCode = 8
+        versionName = "1.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
