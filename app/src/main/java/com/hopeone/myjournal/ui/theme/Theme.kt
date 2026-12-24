@@ -16,26 +16,27 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = DayoraBlue,
+    primary = PrimaryIndigo,
     onPrimary = DayoraCard,
-    primaryContainer = DayoraSelected,
-    onPrimaryContainer = DayoraBlue,
-    secondary = DayoraBlue,
+    primaryContainer = SoftIndigo,
+    onPrimaryContainer = PrimaryIndigo,
+    secondary = PrimaryIndigo,
     onSecondary = DayoraCard,
-    secondaryContainer = DayoraSelected,
-    onSecondaryContainer = DayoraBlue,
+    secondaryContainer = SoftIndigo,
+    onSecondaryContainer = PrimaryIndigo,
     background = DayoraBackground,
     onBackground = DayoraText,
-    surface = DayoraBackground,
+    surface = DayoraCard,
+    tertiary = SundayAccent,
     onSurface = DayoraText,
     onSurfaceVariant = DayoraSecondaryText,
-    surfaceVariant = DayoraSelected,
+    surfaceVariant = SoftIndigo,
     surfaceContainerLow = DayoraCard,
     surfaceContainer = DayoraCard,
     surfaceContainerHigh = DayoraCard,
     outline = DayoraSecondaryText,
     outlineVariant = DayoraOutline,
-    surfaceTint = DayoraBlue,
+    surfaceTint = PrimaryIndigo,
 )
 
 @Composable

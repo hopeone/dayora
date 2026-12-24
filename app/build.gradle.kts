@@ -24,8 +24,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // 배포할 때는 설치된 앱보다 큰 값으로 올린다. 기존 로컬 릴리스 APK는 2였다.
-        versionCode = 6
-        versionName = "1.6"
+        versionCode = 7
+        versionName = "1.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,7 +52,8 @@ android {
 
     buildTypes {
         debug {
-            // 실제 기기에서 승인된 테스트용 APK만 별도 데이터 공간을 사용한다.
+            // 일반 개발용과 기존 격리 테스트용 모두 실사용 앱과 데이터를 분리한다.
+            applicationIdSuffix = ".debug"
             if (providers.gradleProperty("dayoraIsolatedTest").orNull == "true") {
                 applicationIdSuffix = ".uitest"
             }

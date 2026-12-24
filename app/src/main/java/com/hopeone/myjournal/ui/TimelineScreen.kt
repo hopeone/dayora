@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.CardDefaults
@@ -175,8 +178,12 @@ fun TimelineScreen(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
                         if (searchQuery == null) {
-                            TextButton(onClick = onSearch) { Text(stringResource(R.string.search)) }
-                            TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
+                            IconButton(onClick = onSearch) {
+                                Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search), tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = onSettings) {
+                                Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings), tint = MaterialTheme.colorScheme.primary)
+                            }
                         } else {
                             TextButton(onClick = onCloseSearch) { Text(stringResource(R.string.close)) }
                         }
@@ -268,7 +275,7 @@ fun TimelineScreen(
                                     dayHeight = dayHeight,
                                 )
                             }
-                            CalendarToggle(expanded) {
+                            CalendarToggle(expanded, selection.month) {
                                 if (calendarExpanded && autoCollapsed) autoCollapsed = false
                                 else {
                                     autoCollapsed = false
@@ -278,12 +285,19 @@ fun TimelineScreen(
                         }
                     }
                     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            val today = LocalDate.now()
-                            followCalendar.stopFollowing()
-                            onSelectDate(today)
-                            listState.requestScrollToItem(positions.forDate(today) ?: 0)
-                        }) { Text(stringResource(R.string.today)) }
+                        OutlinedButton(
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            border = null,
+                            onClick = {
+                                val today = LocalDate.now()
+                                followCalendar.stopFollowing()
+                                onSelectDate(today)
+                                listState.requestScrollToItem(positions.forDate(today) ?: 0)
+                            },
+                        ) { Text(stringResource(R.string.today)) }
                         val colors = MaterialTheme.colorScheme
                         OutlinedButton(
                             onClick = {
@@ -374,11 +388,17 @@ fun TimelineScreen(
 private val calendarToggleSize = 48.dp
 
 @Composable
-private fun CalendarToggle(expanded: Boolean, onClick: () -> Unit) {
+private fun CalendarToggle(expanded: Boolean, month: YearMonth, onClick: () -> Unit) {
     val label = stringResource(if (expanded) R.string.collapse_calendar else R.string.expand_calendar)
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-    // 16dp 꺾쇠를 가운데 두고 터치 영역은 48dp로 확보한다.
-    IconButton(onClick = onClick, modifier = Modifier.size(calendarToggleSize).semantics { contentDescription = label }) {
+    val color = MaterialTheme.colorScheme.primary
+    // 접힌 상태에서는 월과 꺾쇠를 한 줄에 두고 바 전체를 터치할 수 있게 한다.
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(calendarToggleSize).semantics { contentDescription = label },
+    ) {
+        if (!expanded) {
+            Text(formatMonth(month), modifier = Modifier.padding(end = 6.dp), maxLines = 1)
+        }
         Canvas(Modifier.size(16.dp)) {
             val middle = Offset(center.x, center.y + (if (expanded) -3.dp else 3.dp).toPx())
             val edgeY = center.y + (if (expanded) 3.dp else -3.dp).toPx()
@@ -413,6 +433,7 @@ private fun MonthCalendar(
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Text(
                     formatMonth(month),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
@@ -427,7 +448,7 @@ private fun MonthCalendar(
                     Text(
                         day.getDisplayName(TextStyle.SHORT_STANDALONE, locale),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (day == DayOfWeek.SUNDAY) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
@@ -480,7 +501,11 @@ private fun CalendarDay(
     val label = formatDate(date)
     val description = if (hasEntries) stringResource(R.string.date_has_entries, label) else label
     val fill = if (selected) colors.primary else Color.Transparent
-    val ink = if (selected) colors.onPrimary else colors.onSurface
+    val ink = when {
+        selected -> colors.onPrimary
+        date.dayOfWeek == DayOfWeek.SUNDAY -> colors.tertiary
+        else -> colors.onSurface
+    }
     val outline = if (today && !selected) colors.primary else Color.Transparent
     Box(
         modifier.height(dayHeight)
@@ -552,7 +577,7 @@ private fun EntryCard(record: EntryWithPhotos, onClick: () -> Unit) {
             record.photos.firstOrNull()?.let { photo ->
                 JournalPhotoImage(
                     photo.file,
-                    Modifier.size(80.dp).clip(MaterialTheme.shapes.medium),
+                    Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)),
                     description = stringResource(R.string.attached_photo),
                 )
             }

@@ -1,5 +1,12 @@
 # 변경 이력
 
+## 2026-12-25 · 1.7 (versionCode 7)
+
+- Color.kt, Theme.kt, Type.kt에 인디고 슬레이트 팔레트와 Pretendard 세 굵기, 고정 폭 숫자 설정을 적용했습니다.
+- TimelineScreen.kt에 접힌 달력의 연월 표시, 오늘 칩, 일요일 강조색과 모서리 12dp의 정사각형 썸네일을 적용했습니다. 검색과 설정에 ic_search.xml, ic_settings.xml 아이콘을 사용합니다.
+- app/build.gradle.kts와 debug/res/values/strings.xml에서 일반 디버그 앱을 Dayora Dev(.debug)로 분리하고 기존 .uitest 옵션을 유지했습니다.
+- TimelineCalendarTest.kt와 ExampleInstrumentedTest.kt의 색상, 접힌 달력과 패키지명 검사를 갱신했습니다.
+
 ## 2026-12-06 · 1.5 (versionCode 5)
 
 - `Color.kt`와 `Theme.kt`에 밝은 배경·흰색 카드·파란 강조색과 본문 및 보조 글자색을 정의했습니다. 다크 모드의 기존 팔레트와 동적 색상을 유지했습니다.

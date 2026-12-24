@@ -61,9 +61,9 @@ class TimelineCalendarTest {
                         check(contrast(scheme.primary, scheme.onPrimary) >= 4.5f)
                         check(contrast(scheme.primaryContainer, scheme.onPrimaryContainer) >= 4.5f)
                         if (!dark) {
-                            check(scheme.background == Color(0xFFF4F6F9))
+                            check(scheme.background == Color(0xFFF6F7FA))
                             check(scheme.surfaceContainer == Color.White)
-                            check(scheme.primary == Color(0xFF2563EB))
+                            check(scheme.primary == Color(0xFF3B5B8A))
                         }
                     }
                 }
@@ -143,6 +143,7 @@ class TimelineCalendarTest {
         val expandedHeight = list.fetchSemanticsNode().boundsInRoot.height
         compose.onNodeWithContentDescription(wording(R.string.collapse_calendar)).performClick()
         compose.onNodeWithContentDescription(wording(R.string.previous_month)).assertDoesNotExist()
+        compose.onNodeWithText(formatMonth(YearMonth.from(march))).assertIsDisplayed()
         compose.onNodeWithText("MARCH record 0").assertIsDisplayed()
         check(list.fetchSemanticsNode().boundsInRoot.height > expandedHeight)
         compose.onNodeWithContentDescription(wording(R.string.expand_calendar)).performClick()
